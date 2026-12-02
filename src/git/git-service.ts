@@ -93,7 +93,7 @@ export class GitService {
         },
         (error, stdout, stderr) => {
           if (error) {
-            const msg = stderr?.trim() || error.message;
+            const msg = GitService.failureMessage(stderr) || error.message;
             reject(new GitError(msg, args, typeof error.code === "number" ? error.code : null));
             return;
           }
@@ -109,6 +109,21 @@ export class GitService {
         child.stdin.end();
       }
     });
+  }
+
+  /**
+   * What a failed command has to say, without the progress it printed first.
+   *
+   * A pull writes "From /path/to/remote" and a line per updated ref to stderr
+   * before it gets to the reason it stopped, and the whole of it used to end
+   * up in the notice — which then opened with the one line that explains
+   * nothing. git marks the lines that matter, so those are kept; output with
+   * none of them, such as a hook's, is passed on whole.
+   */
+  static failureMessage(stderr: string | undefined): string {
+    const text = stderr?.trim() ?? "";
+    const marked = text.split("\n").filter((l) => /^(fatal|error|hint):/.test(l));
+    return marked.length > 0 ? marked.join("\n") : text;
   }
 
   /**
@@ -355,6 +370,10 @@ export class GitService {
     const args = ["pull"];
     if (opts?.strategy === "rebase") args.push("--rebase");
     else if (opts?.strategy === "ff-only") args.push("--ff-only");
+    // Said explicitly: since git 2.27 a pull with no strategy configured
+    // refuses divergent branches ("You have divergent branches and need to
+    // specify how to reconcile them"), which is exactly when a merge is wanted.
+    else if (opts?.strategy === "merge") args.push("--no-rebase");
     if (opts?.remote) args.push(opts.remote);
     if (opts?.branch) args.push(opts.branch);
     await this.enqueue(() => this.exec(args, 60000));
