@@ -267,6 +267,33 @@ describe("DiffView — words that changed", () => {
       expect(marks(view, "git-diff-char-add")).toEqual(["überfrachtet"]);
     });
 
+    it(`draws the diff once when two loads overlap in the ${mode} layout`, async () => {
+      const parser = new GitService("/vault");
+      const pending: ((raw: string) => void)[] = [];
+      const git = {
+        diff: () => new Promise<string>((r) => pending.push(r)),
+        diffUntracked: async () => "",
+        parseDiff: (raw: string) => parser.parseDiff(raw),
+        getRepoRoot: async () => "/vault",
+      } as unknown as GitService;
+      const view = new DiffView(new WorkspaceLeaf(), {
+        git,
+        settings: { diffViewMode: mode },
+      } as never);
+      await view.onOpen();
+
+      view.setFile("REPORT.md");
+      view.setFile("REPORT.md");
+      pending[1](RAW);
+      await flushAsync();
+      pending[0](RAW);
+      await flushAsync();
+      flushFrames();
+
+      const wrappers = view.contentEl.querySelectorAll(".git-diff-sbs, .git-diff-inline");
+      expect(wrappers.length, "the diff was drawn twice").toBe(1);
+    });
+
     it(`keeps the line's text whole around the marks in the ${mode} layout`, async () => {
       const view = await mountDiff(mode);
       const texts = Array.from(view.contentEl.querySelectorAll(".git-diff-content")).map(

@@ -460,6 +460,8 @@ export class DiffView extends ItemView {
   private codeScrollEl: HTMLElement | null = null;
   private allLines: DiffLine[] = [];
   private tokenize: (text: string) => Token[] = tokenizePlain;
+  /** Bumped per load; an older load that finishes late draws nothing. */
+  private loadGeneration = 0;
 
   constructor(leaf: WorkspaceLeaf, plugin: GitHistoryPlugin) {
     super(leaf);
@@ -604,48 +606,69 @@ export class DiffView extends ItemView {
     });
   }
 
+  /** The raw diff of whatever the view is currently pointed at. */
+  private async fetchRawDiff(): Promise<string> {
+    if (this.ref) return this.git.diffCommitAgainstParent(this.ref, this.filePath);
+    // Giving git a path the side does not have is harmless for a diff, so
+    // both halves can be asked with the same paths.
+    const paths = this.renamedFrom ? [this.filePath, this.renamedFrom] : [this.filePath];
+    let rawDiff = await this.git.diff(paths, this.staged);
+    if (!rawDiff && !this.staged) {
+      rawDiff = await this.git.diff(paths, true);
+    }
+    if (!rawDiff && this.untracked) {
+      rawDiff = await this.git.diffUntracked(this.filePath);
+    }
+    return rawDiff;
+  }
+
+  /**
+   * Loads and draws the diff.
+   *
+   * Several loads can overlap — a layout switch, a staged hunk, another file
+   * arriving while the first is still loading. Each used to clear the
+   * container before its await and append after it, so two of them drew the
+   * diff twice. Now each load carries a generation, the container is cleared
+   * only after the await, and a load that is no longer the latest draws
+   * nothing.
+   */
   private async loadDiff(): Promise<void> {
     if (!this.diffContainer) return;
-    this.diffContainer.empty();
+    const generation = ++this.loadGeneration;
+
+    let diffs: FileDiff[] = [];
+    let failure: string | null = null;
+    try {
+      const rawDiff = await this.fetchRawDiff();
+      if (rawDiff) diffs = await this.git.parseDiff(rawDiff);
+    } catch (e: unknown) {
+      failure = e instanceof Error ? e.message : String(e);
+    }
+
+    const container = this.diffContainer;
+    if (generation !== this.loadGeneration || !container) return;
+    container.empty();
     this.allLines = [];
 
+    if (failure !== null) {
+      container.createDiv("git-diff-error").setText(`Error loading diff: ${failure}`);
+      return;
+    }
+
     try {
-      let rawDiff: string;
-      if (this.ref) {
-        rawDiff = await this.git.diffCommitAgainstParent(this.ref, this.filePath);
-      } else {
-        // Giving git a path the side does not have is harmless for a diff, so
-        // both halves can be asked with the same paths.
-        const paths = this.renamedFrom ? [this.filePath, this.renamedFrom] : [this.filePath];
-        rawDiff = await this.git.diff(paths, this.staged);
-        if (!rawDiff && !this.staged) {
-          rawDiff = await this.git.diff(paths, true);
-        }
-        if (!rawDiff && this.untracked) {
-          rawDiff = await this.git.diffUntracked(this.filePath);
-        }
-      }
-
-      if (!rawDiff) {
-        this.diffContainer.createDiv("git-diff-empty").setText("No differences found");
-        this.clearMinimap();
-        return;
-      }
-
-      const diffs = await this.git.parseDiff(rawDiff);
       if (diffs.length === 0) {
-        this.diffContainer.createDiv("git-diff-empty").setText("No differences found");
+        container.createDiv("git-diff-empty").setText("No differences found");
         this.clearMinimap();
         return;
       }
 
       for (const fileDiff of diffs) {
         if (fileDiff.binary) {
-          this.diffContainer.createDiv("git-diff-binary").setText("Binary file changed");
+          container.createDiv("git-diff-binary").setText("Binary file changed");
           continue;
         }
         if (fileDiff.hunks.length === 0) {
-          this.diffContainer.createDiv("git-diff-empty").setText(withoutHunks(fileDiff));
+          container.createDiv("git-diff-empty").setText(withoutHunks(fileDiff));
           continue;
         }
 
@@ -663,7 +686,7 @@ export class DiffView extends ItemView {
       this.updateSyncStats(diffs);
       window.requestAnimationFrame(() => this.renderMinimap());
     } catch (e: unknown) {
-      this.diffContainer
+      container
         .createDiv("git-diff-error")
         .setText(`Error loading diff: ${e instanceof Error ? e.message : String(e)}`);
     }
