@@ -1,5 +1,11 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { WorkspaceLeaf, Notice, iconStats } from "obsidian";
+
+// The branch name prompt is a modal nothing in the DOM can reach; answer it.
+vi.mock("../src/utils/prompt", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/utils/prompt")>()),
+  promptText: async () => "feature/x",
+}));
 import { GraphView } from "../src/views/graph-view";
 import { RepoStore } from "../src/store/repo-store";
 import type { GitService } from "../src/git/git-service";
@@ -611,6 +617,31 @@ describe("GraphView — expanded commit card", () => {
     await Promise.resolve();
     flushFrames();
     expect(popup(h).classList.contains("gs-hidden")).toBe(true);
+  });
+
+  it("says that creating a branch also switched to it", async () => {
+    const h = await mount();
+    const created: string[][] = [];
+    (h.view as unknown as { git: Record<string, unknown> }).git.createBranch = async (
+      name: string,
+      from: string,
+    ) => {
+      created.push([name, from]);
+    };
+    Notice.messages = [];
+
+    readRows(h.tbody)[0].el.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await Promise.resolve();
+    await Promise.resolve();
+    flushFrames();
+    const button = [...popup(h).querySelectorAll("button")].find(
+      (b) => b.textContent === "Create branch",
+    );
+    button?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(created).toEqual([["feature/x", h.commits[0].hash]]);
+    expect(Notice.messages).toContain("Created and switched to branch 'feature/x'");
   });
 });
 

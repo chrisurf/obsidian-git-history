@@ -966,21 +966,30 @@ export class GraphView extends ItemView {
       "click",
       asVoid(async (e) => {
         e.stopPropagation();
-        const name = await promptText(this.app, "New branch name:");
-        if (name) {
-          try {
-            await this.git.createBranch(name, commit.hash);
-            await this.store.refresh();
-            await this.reloadLog();
-            new Notice(`Branch '${name}' created`);
-          } catch (err: unknown) {
-            new Notice(`Error: ${err instanceof Error ? err.message : String(err)}`);
-          }
-        }
+        await this.createBranchAt(commit);
       }),
     );
 
     this.placeCard();
+  }
+
+  /**
+   * Creates a branch at a commit. `createBranch` is `git checkout -b`, so the
+   * worktree moves to the new branch as well — the notice says so, since a
+   * vault whose notes just changed under a message reading only "created"
+   * looks like something went wrong.
+   */
+  private async createBranchAt(commit: CommitInfo): Promise<void> {
+    const name = await promptText(this.app, "New branch name:");
+    if (!name) return;
+    try {
+      await this.git.createBranch(name, commit.hash);
+      await this.store.refresh();
+      await this.reloadLog();
+      new Notice(`Created and switched to branch '${name}'`);
+    } catch (err: unknown) {
+      new Notice(`Error: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   /**
@@ -1021,19 +1030,7 @@ export class GraphView extends ItemView {
       i
         .setTitle("Create branch here...")
         .setIcon("git-branch-plus")
-        .onClick(async () => {
-          const name = await promptText(this.app, "New branch name:");
-          if (name) {
-            try {
-              await this.git.createBranch(name, commit.hash);
-              await this.store.refresh();
-              await this.reloadLog();
-              new Notice(`Branch '${name}' created`);
-            } catch (e: unknown) {
-              new Notice(`Error: ${e instanceof Error ? e.message : String(e)}`);
-            }
-          }
-        }),
+        .onClick(() => this.createBranchAt(commit)),
     );
     menu.addItem((i) =>
       i
