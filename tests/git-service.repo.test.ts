@@ -216,6 +216,40 @@ describe("diff details", () => {
   });
 });
 
+describe("local and remote branches", () => {
+  function cloneWithFeatureBranch(): string {
+    const { clone } = makeClone();
+    git(clone, "branch", "feature/foo");
+    git(clone, "tag", "v1");
+    return clone;
+  }
+
+  it("lists a local branch with a slash in its name as local", async () => {
+    const branches = await new GitService(cloneWithFeatureBranch()).branches();
+    const feature = branches.find((b) => b.name === "feature/foo");
+    expect(feature).toBeDefined();
+    expect(feature?.remote).toBeUndefined();
+    expect(branches.find((b) => b.name === "origin/main")?.remote).toBe("origin");
+  });
+
+  it("leaves out the remote's HEAD pointer", async () => {
+    const branches = await new GitService(cloneWithFeatureBranch()).branches();
+    expect(branches.map((b) => b.name)).not.toContain("origin");
+    expect(branches.map((b) => b.name)).not.toContain("origin/HEAD");
+  });
+
+  it("decorates commits with the right kind of ref", async () => {
+    const [head] = await new GitService(cloneWithFeatureBranch()).log({ maxCount: 1 });
+    const kinds = Object.fromEntries(head.refs.map((r) => [r.name, r.type]));
+    expect(kinds).toEqual({
+      main: "head",
+      "feature/foo": "branch",
+      "origin/main": "remote",
+      v1: "tag",
+    });
+  });
+});
+
 describe("free text in list output", () => {
   it("keeps a stash message that contains a pipe whole", async () => {
     const repo = makeRepo({ commit: true });

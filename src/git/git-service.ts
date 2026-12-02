@@ -419,8 +419,10 @@ export class GitService {
     // %x00 starts each record so commits stay parseable even when %b spans
     // multiple lines. --shortstat appends the diff summary to the same call,
     // which avoids one `git diff-tree` process per rendered row.
+    // --decorate=full gives %D the refs/heads/, refs/remotes/ and refs/tags/
+    // prefixes that parseRefs tells the kinds of ref apart by.
     const format = "%x00" + ["%H", "%h", "%P", "%s", "%b", "%an", "%ae", "%aI", "%D"].join(SEP);
-    const args = ["log", `--format=${format}`, "--parents", "--shortstat"];
+    const args = ["log", `--format=${format}`, "--parents", "--shortstat", "--decorate=full"];
     // Merge commits carry no stat block by default. Requires git >= 2.31, so
     // the first failure disables it for the rest of the session.
     if (this.supportsDiffMerges) args.push("--diff-merges=first-parent");
@@ -488,29 +490,39 @@ export class GitService {
     };
   }
 
+  /**
+   * Reads `%D` as printed with `--decorate=full`, where every ref carries its
+   * namespace. The short form left only a slash to tell branches by, so
+   * `feature/foo` was drawn as a remote branch; and a remote's HEAD is a
+   * pointer to one of its branches, not a branch of its own.
+   */
   private parseRefs(refsStr: string): RefInfo[] {
     if (!refsStr) return [];
-    return refsStr.split(", ").map((r) => {
+    const refs: RefInfo[] = [];
+    for (const r of refsStr.split(", ")) {
       let name = r.trim();
-      let type: RefInfo["type"] = "branch";
       let current = false;
+      if (name === "HEAD") {
+        refs.push({ name, type: "head", current: true });
+        continue;
+      }
       if (name.startsWith("HEAD -> ")) {
         name = name.substring(8);
-        type = "head";
         current = true;
-      } else if (name === "HEAD") {
-        type = "head";
-        current = true;
-        return { name, type, current };
       }
       if (name.startsWith("tag: ")) {
-        name = name.substring(5);
-        type = "tag";
-      } else if (name.includes("/")) {
-        type = "remote";
+        refs.push({ name: name.substring(5).replace(/^refs\/tags\//, ""), type: "tag", current });
+      } else if (name.startsWith("refs/heads/")) {
+        const short = name.substring("refs/heads/".length);
+        refs.push({ name: short, type: current ? "head" : "branch", current });
+      } else if (name.startsWith("refs/remotes/")) {
+        const short = name.substring("refs/remotes/".length);
+        if (short.endsWith("/HEAD")) continue;
+        refs.push({ name: short, type: "remote", current });
       }
-      return { name, type, current };
-    });
+      // Anything else — refs/stash, notes — is not a branch to draw.
+    }
+    return refs;
   }
 
   async currentBranch(): Promise<string> {
@@ -530,12 +542,21 @@ export class GitService {
       "-vv",
       // NUL between the fields: a branch name may contain "|", which used
       // to be the separator and shifted every field after it.
-      "--format=%(refname:short)%00%(HEAD)%00%(upstream:short)%00%(upstream:track,nobracket)",
+      //
+      // The full refname decides local or remote: a slash in the short name
+      // says nothing, `feature/foo` has one too.
+      "--format=%(refname)%00%(HEAD)%00%(upstream:short)%00%(upstream:track,nobracket)",
     ]);
     const result: BranchInfo[] = [];
     for (const line of out.split("\n")) {
       if (!line.trim()) continue;
-      const [name, head, tracking, trackInfo] = line.split("\0");
+      const [refname, head, tracking, trackInfo] = line.split("\0");
+      const isRemote = refname.startsWith("refs/remotes/");
+      const name = isRemote
+        ? refname.substring("refs/remotes/".length)
+        : refname.replace(/^refs\/heads\//, "");
+      // origin/HEAD points at a branch that is listed anyway.
+      if (isRemote && name.endsWith("/HEAD")) continue;
       let ahead = 0;
       let behind = 0;
       if (trackInfo) {
@@ -544,7 +565,6 @@ export class GitService {
         if (aMatch) ahead = parseInt(aMatch[1]);
         if (bMatch) behind = parseInt(bMatch[1]);
       }
-      const isRemote = name.includes("/");
       result.push({
         name,
         current: head === "*",
