@@ -27,6 +27,8 @@
   --gs-files-col-width: 50px;
   --gs-date-col-width: 65px;
   --gs-hash-col-width: 55px;
+  /* The message keeps this much room; past it the table scrolls sideways. */
+  --gs-msg-col-min-width: 160px;
 }
 
 /* ================================================================
@@ -187,13 +189,17 @@
   position: relative;
   padding: 0 6px;
   flex-shrink: 0;
+  /* One line per heading: "Commit message" wrapped onto "Author" before. */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Drag handle on a header cell's right edge; double-click resets the width. */
 .gs-col-resizer {
   position: absolute;
   top: -4px;
-  right: -3px;
+  right: 0;
   bottom: -4px;
   width: 7px;
   cursor: col-resize;
@@ -232,7 +238,7 @@
 }
 .gs-col-msg {
   flex: 1;
-  min-width: 0;
+  min-width: var(--gs-msg-col-min-width);
 }
 .gs-col-author {
   width: var(--gs-author-col-width);
@@ -342,7 +348,7 @@
 }
 .gs-cell-msg {
   flex: 1;
-  min-width: 0;
+  min-width: var(--gs-msg-col-min-width);
   overflow: hidden;
   text-overflow: ellipsis;
 }
