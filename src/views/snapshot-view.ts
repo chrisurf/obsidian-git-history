@@ -116,30 +116,25 @@ export class SnapshotView extends ItemView {
       });
     }
 
-    const actions = header.createDiv("gs-snapshot-actions");
+    // Small icons on the right of the title line, labels in the tooltips.
+    const actions = title.createDiv("gs-snapshot-actions");
+    const button = (icon: string, label: string, onClick: () => void): void => {
+      const btn = actions.createEl("button", { cls: "gs-action-btn" });
+      setIcon(btn, icon);
+      btn.setAttribute("aria-label", label);
+      btn.addEventListener("click", onClick);
+    };
     const isMarkdown = /\.md$/i.test(this.path);
     if (file && !file.binary && isMarkdown) {
-      const toggle = actions.createEl("button", {
-        cls: "gs-snapshot-btn",
-        text: this.raw ? "Show rendered" : "Show raw",
-      });
-      toggle.addEventListener("click", () => {
+      button(this.raw ? "eye" : "code", this.raw ? "Show rendered" : "Show raw", () => {
         this.raw = !this.raw;
         void this.loadSnapshot();
       });
     }
-    const diffBtn = actions.createEl("button", {
-      cls: "gs-snapshot-btn",
-      text: "Changes in this commit",
-    });
-    diffBtn.addEventListener("click", () => {
+    button("file-diff", "Changes in this commit", () => {
       void this.plugin.openDiff(this.path, this.ref);
     });
-    const currentBtn = actions.createEl("button", {
-      cls: "gs-snapshot-btn",
-      text: "Open current version",
-    });
-    currentBtn.addEventListener("click", () => {
+    button("file", "Open current version", () => {
       void this.app.workspace.openLinkText(this.path, "", "tab");
     });
 

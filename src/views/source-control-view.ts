@@ -1597,13 +1597,14 @@ export class SourceControlView extends ItemView {
     const metaEl = headerInfo.createDiv("gs-sg-changes-meta");
     metaEl.setText(`${commit.shortHash} · ${commit.author} · ${formatRelativeDate(commit.date)}`);
 
-    const actionsEl = this.graphSubChangesPanel.createDiv("gs-sg-changes-actions");
-    const copyBtn = actionsEl.createEl("button", { cls: "gs-sg-detail-btn", text: "Copy SHA" });
+    // Small icon buttons on the right of the header, not a row of labels.
+    const actionsEl = header.createDiv("gs-sg-changes-actions");
+    const copyBtn = this.commitIconButton(actionsEl, "copy", "Copy SHA");
     copyBtn.addEventListener("click", () => {
       void navigator.clipboard.writeText(commit.hash);
       new Notice("SHA copied");
     });
-    const viewBtn = actionsEl.createEl("button", { cls: "gs-sg-detail-btn", text: "View changes" });
+    const viewBtn = this.commitIconButton(actionsEl, "file-diff", "View changes");
     viewBtn.addEventListener(
       "click",
       asVoid(async () => {
@@ -1948,6 +1949,14 @@ export class SourceControlView extends ItemView {
     this.insertCommitDetail(commit, clickedRow);
   }
 
+  /** A small icon button with its label as tooltip, for a commit's actions. */
+  private commitIconButton(parent: HTMLElement, icon: string, label: string): HTMLButtonElement {
+    const btn = parent.createEl("button", { cls: "gs-action-btn gs-commit-icon-btn" });
+    setIcon(btn, icon);
+    btn.setAttribute("aria-label", label);
+    return btn;
+  }
+
   private insertCommitDetail(commit: CommitInfo, afterRow: HTMLElement): void {
     const detail = createDiv("gs-sg-detail");
     detail.createDiv("gs-sg-detail-msg").setText(commit.message);
@@ -1961,19 +1970,13 @@ export class SourceControlView extends ItemView {
     detailMeta.createSpan("gs-sg-detail-sha").setText(commit.hash);
 
     const detailActions = detail.createDiv("gs-sg-detail-actions");
-    const copyBtn = detailActions.createEl("button", {
-      cls: "gs-sg-detail-btn",
-      text: "Copy SHA",
-    });
+    const copyBtn = this.commitIconButton(detailActions, "copy", "Copy SHA");
     copyBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       void navigator.clipboard.writeText(commit.hash);
       new Notice("SHA copied");
     });
-    const viewBtn = detailActions.createEl("button", {
-      cls: "gs-sg-detail-btn",
-      text: "View changes",
-    });
+    const viewBtn = this.commitIconButton(detailActions, "file-diff", "View changes");
     viewBtn.addEventListener(
       "click",
       asVoid(async (e) => {

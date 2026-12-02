@@ -1484,12 +1484,6 @@
   font-size: 11px;
   color: var(--gs-text-faint);
 }
-.gs-sg-changes-actions {
-  display: flex;
-  gap: 6px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--gs-border);
-}
 .gs-sg-changes-files {
   flex: 1;
   overflow-y: auto;
@@ -1833,22 +1827,17 @@
 
 .gs-sg-detail-actions {
   display: flex;
-  gap: 6px;
-  margin-bottom: 8px;
+  justify-content: flex-end;
+  gap: 2px;
+  margin-bottom: 4px;
 }
 
-.gs-sg-detail-btn {
-  font-size: 11px;
-  padding: 3px 8px;
-  border: 1px solid var(--gs-border);
-  border-radius: 4px;
-  background: var(--gs-bg);
-  color: var(--gs-text);
-  cursor: pointer;
-}
-
-.gs-sg-detail-btn:hover {
-  background: var(--gs-bg-hover);
+/* A commit's actions: small icons on the right, labels in the tooltip. */
+.gs-sg-changes-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 2px;
+  margin-left: auto;
 }
 
 .gs-sg-detail-files {
@@ -3883,12 +3872,8 @@
 }
 .gs-snapshot-actions {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 4px;
-}
-.gs-snapshot-btn {
-  font-size: var(--font-ui-small);
+  gap: 2px;
+  margin-left: auto;
 }
 .gs-snapshot-body {
   flex: 1;
