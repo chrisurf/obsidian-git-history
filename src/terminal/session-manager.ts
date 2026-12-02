@@ -162,6 +162,12 @@ export class TerminalSessionManager extends Events {
     return nextColor(this.list.colorsInUse());
   }
 
+  /** Hands the current theme to every session, after Obsidian's CSS changed. */
+  applyTheme(): void {
+    const theme = themeColors();
+    for (const session of this.sessions.values()) session.setTheme(theme);
+  }
+
   /** Puts every running session back into a freshly opened view. */
   attachAll(parent: HTMLElement): void {
     for (const entry of this.list.sessions) {

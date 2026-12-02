@@ -75,6 +75,9 @@ export class TerminalView extends ItemView {
     this.addAction("menu", "Session menu", (e) => this.showMenu(e));
 
     this.registerEvent(this.sessions.on("sessions-changed", () => this.render()));
+    // Switching between light and dark, or to another theme, changes the
+    // colours the terminals were created with.
+    this.registerEvent(this.app.workspace.on("css-change", () => this.sessions.applyTheme()));
 
     // A session outlives the view it was started in, so a reopened terminal
     // picks up whatever is still running rather than starting over.

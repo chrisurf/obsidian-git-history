@@ -265,6 +265,35 @@ describe("trying again", () => {
   });
 });
 
+/**
+ * xterm reads its theme once, at creation; switching Obsidian between light
+ * and dark left every open terminal in the old colours, search highlights
+ * included.
+ */
+describe("a theme that changes while the session runs", () => {
+  it("reaches the terminal, and repaints a search in place", async () => {
+    const session = makeSession(() => Promise.resolve(launchWith("pipe")));
+    await flush();
+    session.find("needle", { caseSensitive: false, regex: false }, "next");
+    searchCalls.length = 0;
+
+    session.setTheme({ background: "hsl(0, 0%, 100%)", foreground: "#000000" });
+
+    expect(terminals[0].options.theme).toEqual({
+      background: "hsl(0, 0%, 100%)",
+      foreground: "#000000",
+    });
+    expect(searchCalls).toEqual(["clear", "next:needle:incremental"]);
+  });
+
+  it("repaints nothing when nothing is searched", async () => {
+    const session = makeSession(() => Promise.resolve(launchWith("pipe")));
+    await flush();
+    session.setTheme({ background: "#ffffff" });
+    expect(searchCalls).toEqual([]);
+  });
+});
+
 describe("a shell writing faster than the terminal draws", () => {
   it("is paused while xterm has too much waiting, and resumed once it caught up", async () => {
     makeSession(() => Promise.resolve(launchWith("pipe")));

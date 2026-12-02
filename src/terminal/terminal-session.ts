@@ -191,6 +191,19 @@ export class TerminalSession {
     return this.search.find(term, options, direction);
   }
 
+  /**
+   * Takes over the colours of a theme that changed while the session was
+   * running: xterm reads its theme once, so switching Obsidian between light
+   * and dark used to leave every open terminal in the old one. The search
+   * highlights are worked out from the background, so they are repainted too.
+   */
+  setTheme(theme: Record<string, string>): void {
+    if (this.disposed) return;
+    this.opts.theme = theme;
+    this.terminal.options.theme = theme;
+    this.search.repaint();
+  }
+
   /** Drops the highlighting, for a search bar that is being closed. */
   clearSearch(): void {
     this.search.clear();

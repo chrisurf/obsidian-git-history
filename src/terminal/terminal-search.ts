@@ -94,9 +94,11 @@ export function searchColors(background: string): SearchColors {
 /**
  * Whether a colour reads as dark, for the one decision above.
  *
- * Handles what a theme actually hands over: `#rgb`, `#rrggbb` and the
- * `rgb()`/`rgba()` forms a computed style returns. Anything else is treated as
- * dark, which is the default terminal background and the safer guess.
+ * Handles what a theme actually hands over: `#rgb`, `#rrggbb`, the
+ * `rgb()`/`rgba()` forms a computed style returns, and `hsl()`/`hsla()`, which
+ * is how Obsidian's own variables are written and what reading one gives back.
+ * Anything else is treated as dark, which is the default terminal background
+ * and the safer guess.
  */
 export function isDark(color: string): boolean {
   const rgb = parseColor(color);
@@ -122,11 +124,34 @@ function parseColor(color: string): [number, number, number] | null {
     return null;
   }
 
-  const numbers = value.match(/\d+(\.\d+)?/g);
+  const numbers = value.match(/-?\d+(\.\d+)?/g);
   if (value.startsWith("rgb") && numbers && numbers.length >= 3) {
     return [Number(numbers[0]), Number(numbers[1]), Number(numbers[2])];
   }
+  if (value.startsWith("hsl") && numbers && numbers.length >= 3) {
+    return hslToRgb(Number(numbers[0]), Number(numbers[1]), Number(numbers[2]));
+  }
   return null;
+}
+
+/** Hue in degrees, saturation and lightness in percent, to 0–255 channels. */
+function hslToRgb(hue: number, saturation: number, lightness: number): [number, number, number] {
+  const h = (((hue % 360) + 360) % 360) / 60;
+  const s = Math.min(Math.max(saturation, 0), 100) / 100;
+  const l = Math.min(Math.max(lightness, 0), 100) / 100;
+  const chroma = (1 - Math.abs(2 * l - 1)) * s;
+  const x = chroma * (1 - Math.abs((h % 2) - 1));
+  const m = l - chroma / 2;
+  const sectors: [number, number, number][] = [
+    [chroma, x, 0],
+    [x, chroma, 0],
+    [0, chroma, x],
+    [0, x, chroma],
+    [x, 0, chroma],
+    [chroma, 0, x],
+  ];
+  const [r, g, b] = sectors[Math.min(Math.floor(h), 5)];
+  return [(r + m) * 255, (g + m) * 255, (b + m) * 255];
 }
 
 function byte(hex: string): number {
