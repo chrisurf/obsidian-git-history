@@ -1469,6 +1469,14 @@ export class SourceControlView extends ItemView {
       void this.plugin.openDiff(path, hash);
     });
 
+    const atCommitBtn = actions.createEl("button", { cls: "gs-action-btn" });
+    setIcon(atCommitBtn, "history");
+    atCommitBtn.setAttribute("aria-label", "Open file at this commit (read-only)");
+    atCommitBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      void this.plugin.openFileAtCommit(path, hash);
+    });
+
     const restoreBtn = actions.createEl("button", { cls: "gs-action-btn" });
     setIcon(restoreBtn, "undo");
     restoreBtn.setAttribute("aria-label", "Restore this file to this commit");
@@ -1699,7 +1707,7 @@ export class SourceControlView extends ItemView {
 
     fileRow.addEventListener("contextmenu", (e) => {
       e.preventDefault();
-      // Same three actions as the row buttons, in the same order and with the
+      // Same actions as the row buttons, in the same order and with the
       // same icons, for anyone who reaches for the right button first.
       const m = new Menu();
       m.addItem((i) =>
@@ -1713,6 +1721,12 @@ export class SourceControlView extends ItemView {
           .setTitle("View changes in this commit")
           .setIcon("file-diff")
           .onClick(() => this.plugin.openDiff(file.path, hash)),
+      );
+      m.addItem((i) =>
+        i
+          .setTitle("Open file at this commit")
+          .setIcon("history")
+          .onClick(() => this.plugin.openFileAtCommit(file.path, hash)),
       );
       m.addItem((i) =>
         i

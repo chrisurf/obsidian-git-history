@@ -105,3 +105,44 @@ describe("branch switcher, git side", () => {
     expect(await new GitService(repo).recentBranches()).toEqual([]);
   });
 });
+
+describe("file at a commit", () => {
+  it("reads a file as it was at an older commit, leaving the working copy alone", async () => {
+    const repo = makeRepo();
+    const first = git(repo, "rev-parse", "HEAD").trim();
+    writeFileSync(join(repo, "a.md"), "2\n");
+    git(repo, "commit", "-qam", "second");
+    const svc = new GitService(repo);
+
+    const file = await svc.fileAtCommit(first, "a.md");
+
+    expect(file).toEqual({ content: "1\n", binary: false, beforeDeletion: false });
+    expect(git(repo, "show", "HEAD:a.md")).toBe("2\n");
+  });
+
+  it("shows the version before the commit that deleted the file", async () => {
+    const repo = makeRepo();
+    git(repo, "rm", "-q", "a.md");
+    git(repo, "commit", "-qm", "delete");
+    const file = await new GitService(repo).fileAtCommit("HEAD", "a.md");
+    expect(file).toEqual({ content: "1\n", binary: false, beforeDeletion: true });
+  });
+
+  it("returns null for a file that never existed there, and marks binary content", async () => {
+    const repo = makeRepo();
+    writeFileSync(join(repo, "b.bin"), Buffer.from([0, 1, 2]));
+    git(repo, "add", "b.bin");
+    git(repo, "commit", "-qm", "bin");
+    const svc = new GitService(repo);
+    expect(await svc.fileAtCommit("HEAD~1", "nope.md")).toBeNull();
+    expect((await svc.fileAtCommit("HEAD", "b.bin"))?.binary).toBe(true);
+  });
+
+  it("summarises a commit for the header", async () => {
+    const repo = makeRepo();
+    const s = await new GitService(repo).commitSummary("HEAD");
+    expect(s.subject).toBe("root");
+    expect(s.author).toBe("Test User");
+    expect(s.shortHash.length).toBeGreaterThanOrEqual(7);
+  });
+});

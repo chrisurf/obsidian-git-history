@@ -4,6 +4,7 @@ import {
   GRAPH_VIEW_TYPE,
   DIFF_VIEW_TYPE,
   TERMINAL_VIEW_TYPE,
+  SNAPSHOT_VIEW_TYPE,
   GitHistorySettings,
   DEFAULT_SETTINGS,
   CommitInfo,
@@ -15,6 +16,7 @@ import { SourceControlView } from "./views/source-control-view";
 import { GraphView } from "./views/graph-view";
 import { DiffView } from "./views/diff-view";
 import { TerminalView } from "./views/terminal-view";
+import { SnapshotView } from "./views/snapshot-view";
 import { TerminalSessionManager } from "./terminal/session-manager";
 import { StatusBarController } from "./components/status-bar";
 import { WhatsNewModal } from "./components/whats-new-modal";
@@ -82,6 +84,7 @@ export default class GitHistoryPlugin extends Plugin {
     this.registerView(GRAPH_VIEW_TYPE, (leaf) => new GraphView(leaf, this));
     this.registerView(DIFF_VIEW_TYPE, (leaf) => new DiffView(leaf, this));
     this.registerView(TERMINAL_VIEW_TYPE, (leaf) => new TerminalView(leaf, this));
+    this.registerView(SNAPSHOT_VIEW_TYPE, (leaf) => new SnapshotView(leaf, this));
 
     // The standalone history panel was replaced by the Graph tab. A workspace
     // saved by an older version still restores its leaf, which would now open
@@ -540,6 +543,16 @@ export default class GitHistoryPlugin extends Plugin {
     await this.openGraphView();
     const leaf = this.app.workspace.getLeavesOfType(GRAPH_VIEW_TYPE)[0];
     if (leaf) (leaf.view as GraphView).setPathFilter(path);
+  }
+
+  /**
+   * Opens `path` as it was at `ref`, read-only, in a new tab — reading an
+   * old version without restoring it over the note.
+   */
+  async openFileAtCommit(path: string, ref: string): Promise<void> {
+    const leaf = this.app.workspace.getLeaf("tab");
+    await leaf.setViewState({ type: SNAPSHOT_VIEW_TYPE, active: true, state: { path, ref } });
+    void this.app.workspace.revealLeaf(leaf);
   }
 
   /** `renamedFrom` is the old path of a rename that is not committed yet. */

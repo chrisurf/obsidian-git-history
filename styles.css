@@ -3791,3 +3791,84 @@
   color: var(--text-on-accent);
   font-size: var(--font-ui-smaller);
 }
+
+/* File at a commit: a read-only snapshot in its own tab. */
+.gs-snapshot-view {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+}
+.gs-snapshot-header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  background-color: var(--background-secondary);
+}
+.gs-snapshot-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: var(--font-semibold);
+}
+.gs-snapshot-icon {
+  display: inline-flex;
+  color: var(--text-accent);
+}
+.gs-snapshot-readonly {
+  padding: 1px 6px;
+  border-radius: var(--radius-s);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-normal);
+  color: var(--text-muted);
+  background-color: var(--background-modifier-hover);
+}
+.gs-snapshot-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+}
+.gs-snapshot-hash {
+  font-family: var(--font-monospace);
+  color: var(--text-accent);
+}
+.gs-snapshot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+.gs-snapshot-btn {
+  font-size: var(--font-ui-small);
+}
+.gs-snapshot-body {
+  flex: 1;
+  overflow: auto;
+  padding: 16px 24px;
+}
+.gs-snapshot-markdown {
+  max-width: var(--file-line-width);
+  margin: 0 auto;
+}
+.gs-snapshot-raw {
+  margin: 0;
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-small);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.gs-snapshot-note {
+  margin-bottom: 12px;
+  padding: 6px 10px;
+  border-radius: var(--radius-s);
+  color: var(--text-warning);
+  background-color: var(--background-modifier-hover);
+}
+.gs-snapshot-empty {
+  padding: 24px;
+  text-align: center;
+  color: var(--text-muted);
+}

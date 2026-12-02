@@ -844,6 +844,42 @@ export class GitService {
     }
   }
 
+  /**
+   * A file as it was at `ref`, for reading an old version without touching
+   * the working copy.
+   *
+   * When the commit deleted the file there is nothing at `ref`, so the
+   * version just before it is returned and `beforeDeletion` says so. Null
+   * when the file exists in neither. `binary` is a NUL byte in the content,
+   * the same test git uses: such a file cannot be shown as text.
+   */
+  async fileAtCommit(
+    ref: string,
+    path: string,
+  ): Promise<{ content: string; binary: boolean; beforeDeletion: boolean } | null> {
+    for (const [rev, beforeDeletion] of [
+      [ref, false],
+      [`${ref}^`, true],
+    ] as const) {
+      try {
+        const content = await this.exec(["show", `${rev}:${path}`]);
+        return { content, binary: content.includes("\0"), beforeDeletion };
+      } catch {
+        // Not at this revision; try the one before.
+      }
+    }
+    return null;
+  }
+
+  /** Subject, author and date of one commit, for a header line. */
+  async commitSummary(
+    ref: string,
+  ): Promise<{ hash: string; shortHash: string; subject: string; author: string; date: Date }> {
+    const out = await this.exec(["log", "-1", "--format=%H%x00%h%x00%s%x00%an%x00%aI", ref, "--"]);
+    const [hash, shortHash, subject, author, date] = out.trim().split("\0");
+    return { hash, shortHash, subject, author, date: new Date(date) };
+  }
+
   async showCommitFiles(
     hash: string,
   ): Promise<{ path: string; additions: number; deletions: number }[]> {

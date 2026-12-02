@@ -941,6 +941,17 @@ export class GraphView extends ItemView {
       void navigator.clipboard.writeText(commit.hash);
       new Notice("SHA copied");
     });
+    const filePath = this.pathFilter;
+    if (filePath) {
+      const openAtBtn = actions.createEl("button", {
+        cls: "gs-popup-btn",
+        text: "Open file at this commit",
+      });
+      openAtBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        void this.plugin.openFileAtCommit(filePath, commit.hash);
+      });
+    }
     const diffBtn = actions.createEl("button", { cls: "gs-popup-btn", text: "View changes" });
     diffBtn.addEventListener(
       "click",
@@ -1012,6 +1023,17 @@ export class GraphView extends ItemView {
 
   private showCommitMenu(event: MouseEvent, commit: CommitInfo): void {
     const menu = new Menu();
+    // In a file's history the commit stands for a version of that file.
+    const path = this.pathFilter;
+    if (path) {
+      menu.addItem((i) =>
+        i
+          .setTitle("Open file at this commit")
+          .setIcon("history")
+          .onClick(() => this.plugin.openFileAtCommit(path, commit.hash)),
+      );
+      menu.addSeparator();
+    }
     menu.addItem((i) =>
       i
         .setTitle("Copy SHA")
