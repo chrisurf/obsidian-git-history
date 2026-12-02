@@ -547,6 +547,25 @@ describe("GraphView — expanding a commit pushes the list down", () => {
     expect(parseInt(spacer.style.height, 10)).toBe(before + CARD_HEIGHT);
   });
 
+  it("opens a second card under the row clicked, not under the row the gap pushed it to", async () => {
+    const h = await mount();
+    await expandFirstRow(h);
+
+    const fifth = readRows(h.tbody).find((r) => r.message === "commit message 5");
+    fifth?.el.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await Promise.resolve();
+    await Promise.resolve();
+    flushFrames();
+
+    const rows = readRows(h.tbody);
+    const top = (msg: string): number | undefined => rows.find((r) => r.message === msg)?.top;
+    expect(top("commit message 5")).toBe(5 * ROW_HEIGHT);
+    expect(top("commit message 6")).toBe(6 * ROW_HEIGHT + CARD_HEIGHT);
+    expect(card(h).style.top).toBe(`${6 * ROW_HEIGHT}px`);
+    const tops = rows.map((r) => r.top);
+    expect(new Set(tops).size, "two rows share a position").toBe(tops.length);
+  });
+
   it("closes back to the original layout", async () => {
     const h = await mount();
     const before = readRows(h.tbody).map((r) => r.top);

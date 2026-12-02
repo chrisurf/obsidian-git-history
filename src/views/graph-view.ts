@@ -38,6 +38,9 @@ interface RowHandle {
   hashCell: HTMLElement;
   commit: CommitInfo | null;
   key: string;
+  /** Visual row the handle is mounted at. Its pixel position cannot stand in
+      for this: below an open card, every row sits a card's height lower. */
+  visRow: number;
 }
 
 /** An edge with its row positions already resolved, ready to draw. */
@@ -609,6 +612,7 @@ export class GraphView extends ItemView {
         this.mountedRows.set(visRow, handle);
         this.tableBody.appendChild(handle.el);
       }
+      handle.visRow = visRow;
       // Recycled rows used to keep the position they were mounted at, which was
       // safe while a visual row always sat at the same y. Opening a card moves
       // everything below it, so the position is written whenever it changed —
@@ -650,10 +654,11 @@ export class GraphView extends ItemView {
       hashCell,
       commit: null,
       key: "",
+      visRow: -1,
     };
 
-    el.addEventListener("click", (e) => {
-      if (handle.commit) void this.onRowClick(e, handle.commit, el);
+    el.addEventListener("click", () => {
+      if (handle.commit) void this.onRowClick(handle.commit, handle.visRow);
     });
     el.addEventListener("contextmenu", (e) => {
       if (handle.commit) this.showCommitMenu(e, handle.commit);
@@ -794,7 +799,7 @@ export class GraphView extends ItemView {
     }
   }
 
-  private async onRowClick(_e: MouseEvent, commit: CommitInfo, row: HTMLElement): Promise<void> {
+  private async onRowClick(commit: CommitInfo, visRow: number): Promise<void> {
     if (this.selectedHash === commit.hash) {
       this.selectedHash = null;
       this.hidePopup();
@@ -803,12 +808,12 @@ export class GraphView extends ItemView {
     }
 
     this.selectedHash = commit.hash;
-    this.expandedVisRow = parseInt(row.style.top || "0", 10) / ROW_HEIGHT;
-    await this.showPopup(commit, row);
+    this.expandedVisRow = visRow;
+    await this.showPopup(commit);
     void this.plugin.showCommitChangesInSidebar(commit);
   }
 
-  private async showPopup(commit: CommitInfo, _anchor: HTMLElement): Promise<void> {
+  private async showPopup(commit: CommitInfo): Promise<void> {
     if (!this.popupEl || !this.scrollEl) return;
     this.popupEl.empty();
     this.popupEl.removeClass("gs-hidden");
