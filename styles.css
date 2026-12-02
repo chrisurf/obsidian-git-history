@@ -236,6 +236,8 @@
 .gs-graph-svg {
   position: absolute;
   top: 0;
+  /* In the graph column, after the branch/tag column — not under its pills. */
+  left: var(--gs-ref-col-width);
   pointer-events: none;
   z-index: 1;
   overflow: visible;
