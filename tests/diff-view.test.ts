@@ -309,6 +309,82 @@ describe("DiffView — words that changed", () => {
 });
 
 /**
+ * The Changes section opens a file's worktree diff. When every change of the
+ * file is staged, that diff is empty and the view shows the staged one — the
+ * hunk buttons have to act on that, not on the worktree it did not show.
+ */
+describe("DiffView — hunk buttons follow the side on screen", () => {
+  const RAW = [
+    "diff --git a/note.md b/note.md",
+    "--- a/note.md",
+    "+++ b/note.md",
+    "@@ -1,2 +1,2 @@",
+    "-old",
+    "+new",
+    " same",
+    "",
+  ].join("\n");
+
+  async function buttonsFor(
+    diff: (paths: string[], staged: boolean) => string,
+    setFile: (view: DiffView) => void,
+    mode: "side-by-side" | "inline" = "side-by-side",
+  ): Promise<string[]> {
+    const parser = new GitService("/vault");
+    const git = {
+      diff: async (paths: string[], staged: boolean) => diff(paths, staged),
+      diffCommitAgainstParent: async () => RAW,
+      diffUntracked: async () => "",
+      parseDiff: (raw: string) => parser.parseDiff(raw),
+      getRepoRoot: async () => "/vault",
+    } as unknown as GitService;
+    const view = new DiffView(new WorkspaceLeaf(), {
+      git,
+      settings: { diffViewMode: mode },
+    } as never);
+    await view.onOpen();
+    setFile(view);
+    await flushAsync();
+    return Array.from(view.contentEl.querySelectorAll(".git-diff-hunk-btn")).map(
+      (b) => b.textContent ?? "",
+    );
+  }
+
+  it("offers stage and revert for worktree changes", async () => {
+    const buttons = await buttonsFor(
+      (_, staged) => (staged ? "" : RAW),
+      (v) => v.setFile("note.md"),
+    );
+    expect(buttons).toEqual(["Stage hunk", "Revert"]);
+  });
+
+  it("offers unstage when the worktree diff was empty and the staged one is shown", async () => {
+    const buttons = await buttonsFor(
+      (_, staged) => (staged ? RAW : ""),
+      (v) => v.setFile("note.md"),
+    );
+    expect(buttons).toEqual(["Unstage hunk"]);
+  });
+
+  it("offers unstage in the inline layout too", async () => {
+    const buttons = await buttonsFor(
+      (_, staged) => (staged ? RAW : ""),
+      (v) => v.setFile("note.md", undefined, true),
+      "inline",
+    );
+    expect(buttons).toEqual(["Unstage"]);
+  });
+
+  it("offers nothing for a commit's diff", async () => {
+    const buttons = await buttonsFor(
+      () => "",
+      (v) => v.setFile("note.md", "57ed234"),
+    );
+    expect(buttons).toEqual([]);
+  });
+});
+
+/**
  * A note created in Obsidian is empty until something is typed into it. git
  * reports it as a new file with no lines, and the view drew two blank panes
  * marked +0 -0 for it — which read as "no changes" for a file the panel had

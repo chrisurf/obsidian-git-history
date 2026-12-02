@@ -440,6 +440,12 @@ const TOKEN_COLORS: Record<TokenType, string> = {
   text: "#d4d4d4",
 };
 
+/**
+ * What a diff on screen compares: the worktree against the index, the index
+ * against HEAD, a file git does not track yet, or a commit against its parent.
+ */
+type DiffSide = "worktree" | "index" | "untracked" | "commit";
+
 export class DiffView extends ItemView {
   private plugin: GitHistoryPlugin;
   private git: GitService;
@@ -462,6 +468,8 @@ export class DiffView extends ItemView {
   private tokenize: (text: string) => Token[] = tokenizePlain;
   /** Bumped per load; an older load that finishes late draws nothing. */
   private loadGeneration = 0;
+  /** What the diff on screen compares; decides which hunk actions apply. */
+  private shownSide: DiffSide = "worktree";
 
   constructor(leaf: WorkspaceLeaf, plugin: GitHistoryPlugin) {
     super(leaf);
@@ -606,20 +614,32 @@ export class DiffView extends ItemView {
     });
   }
 
-  /** The raw diff of whatever the view is currently pointed at. */
-  private async fetchRawDiff(): Promise<string> {
-    if (this.ref) return this.git.diffCommitAgainstParent(this.ref, this.filePath);
+  /**
+   * The raw diff of whatever the view is currently pointed at, and which side
+   * it turned out to be. A file opened from the Changes section whose changes
+   * are all staged falls back to the staged diff, and the hunk buttons have to
+   * act on what is shown, not on what was asked for.
+   */
+  private async fetchRawDiff(): Promise<{ raw: string; side: DiffSide }> {
+    if (this.ref) {
+      return {
+        raw: await this.git.diffCommitAgainstParent(this.ref, this.filePath),
+        side: "commit",
+      };
+    }
     // Giving git a path the side does not have is harmless for a diff, so
     // both halves can be asked with the same paths.
     const paths = this.renamedFrom ? [this.filePath, this.renamedFrom] : [this.filePath];
-    let rawDiff = await this.git.diff(paths, this.staged);
-    if (!rawDiff && !this.staged) {
-      rawDiff = await this.git.diff(paths, true);
+    const raw = await this.git.diff(paths, this.staged);
+    if (raw) return { raw, side: this.staged ? "index" : "worktree" };
+    if (!this.staged) {
+      const staged = await this.git.diff(paths, true);
+      if (staged) return { raw: staged, side: "index" };
     }
-    if (!rawDiff && this.untracked) {
-      rawDiff = await this.git.diffUntracked(this.filePath);
+    if (this.untracked) {
+      return { raw: await this.git.diffUntracked(this.filePath), side: "untracked" };
     }
-    return rawDiff;
+    return { raw: "", side: this.staged ? "index" : "worktree" };
   }
 
   /**
@@ -637,16 +657,19 @@ export class DiffView extends ItemView {
     const generation = ++this.loadGeneration;
 
     let diffs: FileDiff[] = [];
+    let side: DiffSide = "commit";
     let failure: string | null = null;
     try {
-      const rawDiff = await this.fetchRawDiff();
-      if (rawDiff) diffs = await this.git.parseDiff(rawDiff);
+      const fetched = await this.fetchRawDiff();
+      side = fetched.side;
+      if (fetched.raw) diffs = await this.git.parseDiff(fetched.raw);
     } catch (e: unknown) {
       failure = e instanceof Error ? e.message : String(e);
     }
 
     const container = this.diffContainer;
     if (generation !== this.loadGeneration || !container) return;
+    this.shownSide = side;
     container.empty();
     this.allLines = [];
 
@@ -749,23 +772,7 @@ export class DiffView extends ItemView {
           `@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@`,
       );
 
-      if (!this.ref && !this.staged) {
-        const hunkActions = rightHunkHeader.createDiv("git-diff-hunk-actions");
-        const stageBtn = hunkActions.createEl("button", {
-          cls: "git-diff-hunk-btn",
-          text: "Stage hunk",
-        });
-        stageBtn.addEventListener("click", () => {
-          void this.stageHunk(fileDiff.path, hunk);
-        });
-        const revertBtn = hunkActions.createEl("button", {
-          cls: "git-diff-hunk-btn",
-          text: "Revert",
-        });
-        revertBtn.addEventListener("click", () => {
-          void this.revertHunk(fileDiff.path, hunk);
-        });
-      }
+      this.addHunkActions(rightHunkHeader, fileDiff.path, hunk, true);
 
       allPaired.push(...pairLines(hunk.lines));
     }
@@ -829,6 +836,34 @@ export class DiffView extends ItemView {
     });
   }
 
+  /**
+   * The buttons on a hunk header, matching the side on screen: a worktree
+   * hunk can be staged or reverted, a staged hunk unstaged. A commit's diff
+   * and a new file's have nothing a hunk could be applied to.
+   */
+  private addHunkActions(
+    header: HTMLElement,
+    path: string,
+    hunk: DiffHunk,
+    withRevert: boolean,
+  ): void {
+    const side = this.shownSide;
+    if (side !== "worktree" && side !== "index") return;
+    const actions = header.createDiv("git-diff-hunk-actions");
+    const button = (text: string, run: () => Promise<void>): void => {
+      const btn = actions.createEl("button", { cls: "git-diff-hunk-btn", text });
+      btn.addEventListener("click", () => {
+        void run();
+      });
+    };
+    if (side === "index") {
+      button(withRevert ? "Unstage hunk" : "Unstage", () => this.unstageHunk(path, hunk));
+      return;
+    }
+    button(withRevert ? "Stage hunk" : "Stage", () => this.stageHunk(path, hunk));
+    if (withRevert) button("Revert", () => this.revertHunk(path, hunk));
+  }
+
   private renderInline(fileDiff: FileDiff): void {
     if (!this.diffContainer) return;
 
@@ -857,16 +892,7 @@ export class DiffView extends ItemView {
         `@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@ ${hunk.header}`,
       );
 
-      if (!this.ref && !this.staged) {
-        const hunkActions = hunkHeader.createDiv("git-diff-hunk-actions");
-        const stageBtn = hunkActions.createEl("button", {
-          cls: "git-diff-hunk-btn",
-          text: "Stage",
-        });
-        stageBtn.addEventListener("click", () => {
-          void this.stageHunk(fileDiff.path, hunk);
-        });
-      }
+      this.addHunkActions(hunkHeader, fileDiff.path, hunk, false);
 
       allLines.push(...hunk.lines);
       for (const pair of pairLines(hunk.lines)) {
@@ -1063,12 +1089,31 @@ export class DiffView extends ItemView {
     });
   }
 
-  private async stageHunk(path: string, hunk: DiffHunk): Promise<void> {
+  private stageHunk(path: string, hunk: DiffHunk): Promise<void> {
+    return this.applyHunk(path, hunk, ["--cached"], "Hunk staged", "Stage hunk");
+  }
+
+  /** Takes a staged hunk back out of the index; the worktree keeps it. */
+  private unstageHunk(path: string, hunk: DiffHunk): Promise<void> {
+    return this.applyHunk(path, hunk, ["--cached", "-R"], "Hunk unstaged", "Unstage hunk");
+  }
+
+  private revertHunk(path: string, hunk: DiffHunk): Promise<void> {
+    return this.applyHunk(path, hunk, ["-R"], "Hunk reverted", "Revert hunk");
+  }
+
+  private async applyHunk(
+    path: string,
+    hunk: DiffHunk,
+    args: string[],
+    done: string,
+    action: string,
+  ): Promise<void> {
     try {
       const patch = this.buildPatch(path, hunk);
       const repoRoot = await this.git.getRepoRoot();
       await new Promise<void>((resolve, reject) => {
-        const proc = execFile("git", ["apply", "--cached", "-"], { cwd: repoRoot }, (err) => {
+        const proc = execFile("git", ["apply", ...args, "-"], { cwd: repoRoot }, (err) => {
           if (err) reject(err instanceof Error ? err : new Error("git apply failed"));
           else resolve();
         });
@@ -1076,34 +1121,14 @@ export class DiffView extends ItemView {
         proc.stdin?.end();
       });
       await this.plugin.store.refresh();
-      new Notice("Hunk staged");
+      new Notice(done);
       await this.loadDiff();
     } catch (e: unknown) {
-      new Notice(`Stage hunk failed: ${e instanceof Error ? e.message : String(e)}`);
+      new Notice(`${action} failed: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
 
-  private async revertHunk(path: string, hunk: DiffHunk): Promise<void> {
-    try {
-      const patch = this.buildPatch(path, hunk, true);
-      const repoRoot = await this.git.getRepoRoot();
-      await new Promise<void>((resolve, reject) => {
-        const proc = execFile("git", ["apply", "-R", "-"], { cwd: repoRoot }, (err) => {
-          if (err) reject(err instanceof Error ? err : new Error("git apply failed"));
-          else resolve();
-        });
-        proc.stdin?.write(patch);
-        proc.stdin?.end();
-      });
-      await this.plugin.store.refresh();
-      new Notice("Hunk reverted");
-      await this.loadDiff();
-    } catch (e: unknown) {
-      new Notice(`Revert hunk failed: ${e instanceof Error ? e.message : String(e)}`);
-    }
-  }
-
-  private buildPatch(path: string, hunk: DiffHunk, _reverse = false): string {
+  private buildPatch(path: string, hunk: DiffHunk): string {
     let patch = `--- a/${path}\n+++ b/${path}\n`;
     patch += `@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@\n`;
     for (const line of hunk.lines) {
