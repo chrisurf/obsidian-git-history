@@ -14,7 +14,9 @@ export class RepoStore extends Events {
   private _detached = false;
   private _loading = false;
   private _merging = false;
-  private _refreshQueued = false;
+  /** The refresh running now, and the one that follows it if anyone asked. */
+  private _running: Promise<void> | null = null;
+  private _queued: Promise<void> | null = null;
   private _statusFingerprint: string | null = null;
   private _branchFingerprint: string | null = null;
 
@@ -165,11 +167,32 @@ export class RepoStore extends Events {
       .join("|");
   }
 
-  async refresh(): Promise<void> {
-    if (this._loading) {
-      this._refreshQueued = true;
-      return;
+  /**
+   * Reads the repository state again.
+   *
+   * A call that arrives while one is running cannot use that one's result —
+   * git may have changed since it started, which is usually why the caller
+   * asks. It gets one follow-up refresh, shared with every other call that
+   * arrives in the meantime, and its promise settles only when that one has.
+   * It used to settle at once, so `await store.refresh()` after a fetch could
+   * return before anything was read, and auto-pull then judged the branch by
+   * the state from before the fetch.
+   */
+  refresh(): Promise<void> {
+    if (this._running) {
+      this._queued ??= this._running.then(() => {
+        this._queued = null;
+        return this.refresh();
+      });
+      return this._queued;
     }
+    this._running = this.read().finally(() => {
+      this._running = null;
+    });
+    return this._running;
+  }
+
+  private async read(): Promise<void> {
     this._loading = true;
     this.trigger("loading", true);
     try {
@@ -203,10 +226,6 @@ export class RepoStore extends Events {
     } finally {
       this._loading = false;
       this.trigger("loading", false);
-      if (this._refreshQueued) {
-        this._refreshQueued = false;
-        void this.refresh();
-      }
     }
   }
 
