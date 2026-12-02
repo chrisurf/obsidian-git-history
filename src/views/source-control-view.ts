@@ -89,6 +89,8 @@ export class SourceControlView extends ItemView {
   private changesTabFiles: CommitFileList | null = null;
   private detailFiles: CommitFileList | null = null;
   private selectedCommitForChanges: CommitInfo | null = null;
+  /** Bumped per render of the Changes sub-tab; older renders give way. */
+  private changesPanelGeneration = 0;
 
   constructor(leaf: WorkspaceLeaf, plugin: GitHistoryPlugin) {
     super(leaf);
@@ -1545,7 +1547,12 @@ export class SourceControlView extends ItemView {
 
   private async renderCommitChangesPanel(): Promise<void> {
     if (!this.graphSubChangesPanel || !this.selectedCommitForChanges) return;
+    // Clicking through commits quickly starts several of these at once, and
+    // they finish in any order. Only the latest may install its file list.
+    const generation = ++this.changesPanelGeneration;
+    const isStale = (): boolean => generation !== this.changesPanelGeneration;
     this.graphSubChangesPanel.empty();
+    this.changesTabFiles = null;
 
     const commit = this.selectedCommitForChanges;
 
@@ -1594,6 +1601,7 @@ export class SourceControlView extends ItemView {
 
     try {
       const all = await this.git.showCommitFiles(commit.hash);
+      if (isStale()) return;
       filesContainer.empty();
 
       if (all.length === 0) {
@@ -1635,6 +1643,7 @@ export class SourceControlView extends ItemView {
       list.render();
       this.changesTabFiles = list;
     } catch {
+      if (isStale()) return;
       filesContainer.empty();
       filesContainer.createDiv("gs-sg-changes-empty").setText("Could not load changes");
     }

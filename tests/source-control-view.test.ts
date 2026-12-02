@@ -824,6 +824,28 @@ describe("SourceControlView — a commit's file list", () => {
     ]);
     expect(openedFiles).toEqual([]);
   });
+
+  it("shows the last clicked commit when an earlier one finishes loading later", async () => {
+    const pending = new Map<string, (files: typeof commitFiles) => void>();
+    const { view } = await mount(screenshotStatus(), {}, IN_SYNC, {
+      showCommitFiles: (hash: string) =>
+        new Promise((resolve) => pending.set(hash, resolve as (f: typeof commitFiles) => void)),
+    });
+    const second = { ...commit, hash: "b".repeat(40), shortHash: "bbbbbbb", message: "Second" };
+
+    view.showCommitChanges(commit);
+    view.showCommitChanges(second);
+    pending.get(second.hash)?.([{ path: "second.md", additions: 1, deletions: 0 }]);
+    await flushAsync();
+    pending.get(commit.hash)?.(commitFiles);
+    await flushAsync();
+
+    expect(fileRows(view).map((r) => r.textContent)).toEqual([
+      expect.stringContaining("second.md"),
+    ]);
+    const list = (view as unknown as { changesTabFiles: { listEl: HTMLElement } }).changesTabFiles;
+    expect(list.listEl.isConnected, "the toolbar drives a detached list").toBe(true);
+  });
 });
 
 describe("progress bar timing", () => {
