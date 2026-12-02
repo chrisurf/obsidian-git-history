@@ -100,3 +100,71 @@ describe("pull", () => {
     expect(message).toMatch(/^(fatal|error|hint):/m);
   });
 });
+
+describe("paths in diffs", () => {
+  /** Commits `name`, edits it and returns the parsed worktree diff. */
+  async function editedDiff(name: string) {
+    const repo = makeRepo({ commit: true });
+    commitFile(repo, name, "one\n");
+    writeFileSync(join(repo, name), "two\n");
+    const service = new GitService(repo);
+    return service.parseDiff(await service.diff([name]));
+  }
+
+  it("does not take a path containing ' b/' for a rename", async () => {
+    const repo = makeRepo({ commit: true });
+    mkdirSync(join(repo, "x b"));
+    commitFile(repo, "x b/y.md", "one\n");
+    writeFileSync(join(repo, "x b/y.md"), "two\n");
+    const service = new GitService(repo);
+    const diffs = await service.parseDiff(await service.diff(["x b/y.md"]));
+    expect(diffs).toHaveLength(1);
+    expect(diffs[0].path).toBe("x b/y.md");
+    expect(diffs[0].oldPath).toBeUndefined();
+  });
+
+  it.each([['say "hi".md'], ["back\\slash.md"], ["tab\there.md"]])(
+    "reads the path git had to quote: %s",
+    async (name) => {
+      const diffs = await editedDiff(name);
+      expect(diffs).toHaveLength(1);
+      expect(diffs[0].path).toBe(name);
+      expect(diffs[0].additions).toBe(1);
+    },
+  );
+
+  it("reads a quoted path from a diff without hunks", async () => {
+    const repo = makeRepo({ commit: true });
+    writeFileSync(join(repo, 'empty "q".md'), "");
+    git(repo, "add", ".");
+    const service = new GitService(repo);
+    const diffs = await service.parseDiff(await service.diff(['empty "q".md'], true));
+    expect(diffs[0]).toMatchObject({ path: 'empty "q".md', change: "added" });
+  });
+
+  it("reads both sides of a rename whose names are quoted", async () => {
+    const repo = makeRepo({ commit: true });
+    commitFile(repo, 'old "n".md', "same\ncontent\nhere\n");
+    git(repo, "mv", 'old "n".md', 'new "n".md');
+    const service = new GitService(repo);
+    const diffs = await service.parseDiff(await service.diff(['old "n".md', 'new "n".md'], true));
+    expect(diffs[0]).toMatchObject({ path: 'new "n".md', oldPath: 'old "n".md' });
+  });
+
+  it("diffs an untracked file whose name is not ASCII", async () => {
+    const repo = makeRepo({ commit: true });
+    writeFileSync(join(repo, "Übersicht.md"), "hallo\n");
+    const service = new GitService(repo);
+    const diffs = await service.parseDiff(await service.diffUntracked("Übersicht.md"));
+    expect(diffs).toHaveLength(1);
+    expect(diffs[0]).toMatchObject({ path: "Übersicht.md", additions: 1 });
+  });
+
+  it("lists the files of a commit by their real names", async () => {
+    const repo = makeRepo({ commit: true });
+    commitFile(repo, 'say "hi".md');
+    const service = new GitService(repo);
+    const files = await service.showCommitFiles("HEAD");
+    expect(files.map((f) => f.path)).toEqual(['say "hi".md']);
+  });
+});

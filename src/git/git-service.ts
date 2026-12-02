@@ -73,7 +73,17 @@ export class GitService {
     return { file: resolved.binary?.path ?? "git", env };
   }
 
-  private async exec(args: string[], timeout = 30000, input?: string): Promise<string> {
+  /**
+   * `succeedsWith` lists exit codes that carry output rather than a failure:
+   * `diff --no-index` exits 1 whenever the files differ, which for an
+   * untracked file is always.
+   */
+  private async exec(
+    args: string[],
+    timeout = 30000,
+    input?: string,
+    succeedsWith: readonly number[] = [],
+  ): Promise<string> {
     const { file, env } = await this.command();
     return new Promise((resolve, reject) => {
       const child = execFile(
@@ -84,7 +94,19 @@ export class GitService {
         // to be unquoted before it could be opened, staged or diffed. The
         // commands reading NUL-separated output are unaffected by it either
         // way, so this is safe to set for all of them.
-        ["-c", "core.quotepath=false", ...args],
+        //
+        // The prefixes are pinned for the same reason: parseDiff reads the
+        // paths after `a/` and `b/`, and diff.noprefix or diff.mnemonicPrefix
+        // in someone's config would otherwise change what it has to strip.
+        [
+          "-c",
+          "core.quotepath=false",
+          "-c",
+          "diff.noprefix=false",
+          "-c",
+          "diff.mnemonicPrefix=false",
+          ...args,
+        ],
         {
           cwd: this.repoPath,
           maxBuffer: 50 * 1024 * 1024,
@@ -92,7 +114,7 @@ export class GitService {
           env,
         },
         (error, stdout, stderr) => {
-          if (error) {
+          if (error && !(typeof error.code === "number" && succeedsWith.includes(error.code))) {
             const msg = GitService.failureMessage(stderr) || error.message;
             reject(new GitError(msg, args, typeof error.code === "number" ? error.code : null));
             return;
@@ -586,22 +608,19 @@ export class GitService {
 
   async diffUntracked(path: string, fullContext = false): Promise<string> {
     const ctxArgs = fullContext ? ["-U99999"] : [];
-    const { file, env } = await this.command();
-    return new Promise((resolve) => {
-      execFile(
-        file,
+    // Through exec like every other command, so it gets core.quotepath=false
+    // too: without it a name outside ASCII came back octal-escaped and the
+    // diff of a new note called "Übersicht.md" read as no differences.
+    try {
+      return await this.exec(
         ["diff", "--no-index", ...ctxArgs, "--", "/dev/null", path],
-        {
-          cwd: this.repoPath,
-          maxBuffer: 50 * 1024 * 1024,
-          timeout: 30000,
-          env,
-        },
-        (_error, stdout) => {
-          resolve(stdout || "");
-        },
+        30000,
+        undefined,
+        [1],
       );
-    });
+    } catch {
+      return "";
+    }
   }
 
   async diffCommit(
@@ -660,18 +679,37 @@ export class GitService {
     // Without it diff-tree compares against a parent, and a root commit has
     // none, so it prints nothing at all — a freshly initialized vault showed
     // "No files changed" for the very commit that added every file.
-    const out = await this.exec(["diff-tree", "--no-commit-id", "-r", "--numstat", "--root", hash]);
-    return out
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => {
-        const [add, del, ...pathParts] = line.split("\t");
-        return {
-          path: pathParts.join("\t"),
-          additions: add === "-" ? 0 : parseInt(add),
-          deletions: del === "-" ? 0 : parseInt(del),
-        };
+    // `-z` because a path holding a quote, a backslash or a tab is otherwise
+    // C-quoted, and the quoted form names no file that can be diffed.
+    const out = await this.exec([
+      "diff-tree",
+      "--no-commit-id",
+      "-r",
+      "--numstat",
+      "-z",
+      "--root",
+      hash,
+    ]);
+    const fields = out.split("\0");
+    const files: { path: string; additions: number; deletions: number }[] = [];
+    for (let i = 0; i < fields.length; i++) {
+      const record = fields[i];
+      if (!record) continue;
+      const [add, del, ...pathParts] = record.split("\t");
+      let path = pathParts.join("\t");
+      // A rename leaves the path empty and follows with the old and the new
+      // path as fields of their own.
+      if (path === "") {
+        path = fields[i + 2] ?? "";
+        i += 2;
+      }
+      files.push({
+        path,
+        additions: add === "-" ? 0 : parseInt(add),
+        deletions: del === "-" ? 0 : parseInt(del),
       });
+    }
+    return files;
   }
 
   async parseDiff(raw: string): Promise<FileDiff[]> {
@@ -680,11 +718,10 @@ export class GitService {
 
     for (const section of fileSections) {
       const lines = section.split("\n");
-      const headerMatch = lines[0]?.match(/a\/(.*) b\/(.*)/);
-      if (!headerMatch) continue;
+      const paths = diffPaths(lines);
+      if (!paths) continue;
 
-      const oldPath = headerMatch[1];
-      const newPath = headerMatch[2];
+      const { oldPath, newPath } = paths;
       const binary = lines.some((l) => l.startsWith("Binary files"));
 
       const hunks: DiffHunk[] = [];
@@ -940,6 +977,122 @@ export class GitService {
         : current + "\n" + pattern + "\n";
     await this.writeGitignore(newContent);
   }
+}
+
+/**
+ * The old and new path of one file section of a diff, given its lines with
+ * the leading `diff --git ` already split off.
+ *
+ * The `a/… b/…` header alone cannot be split reliably: a path that holds
+ * " b/" reads as a rename, and a path git had to quote — one with a `"`, a
+ * backslash or a tab — matched nothing, so the file silently dropped out of
+ * the diff. The lines after it name each side on its own, so those are read
+ * first and the header is only the fallback for sections that have none of
+ * them, such as an empty new file.
+ */
+function diffPaths(lines: string[]): { oldPath: string; newPath: string } | null {
+  let oldPath: string | null = null;
+  let newPath: string | null = null;
+  for (const line of lines.slice(1)) {
+    if (line.startsWith("@@")) break;
+    if (line.startsWith("rename from ") || line.startsWith("copy from ")) {
+      oldPath = unquoteCPath(line.slice(line.indexOf(" from ") + 6));
+    } else if (line.startsWith("rename to ") || line.startsWith("copy to ")) {
+      newPath = unquoteCPath(line.slice(line.indexOf(" to ") + 4));
+    } else if (line.startsWith("--- ")) {
+      oldPath = oldPath ?? sidePath(line.slice(4), "a/");
+    } else if (line.startsWith("+++ ")) {
+      newPath = newPath ?? sidePath(line.slice(4), "b/");
+    }
+  }
+  if (oldPath !== null || newPath !== null) {
+    // /dev/null on one side: an added or a deleted file, named by the other.
+    return { oldPath: oldPath ?? newPath ?? "", newPath: newPath ?? oldPath ?? "" };
+  }
+  return headerPaths(lines[0] ?? "");
+}
+
+/** A `---`/`+++` name: null for /dev/null, the path without its prefix otherwise. */
+function sidePath(raw: string, prefix: string): string | null {
+  // git appends a tab to the name when it contains a space, so that patch
+  // tools can tell where it ends. A path with a tab of its own is quoted.
+  const name = unquoteCPath(raw.endsWith("\t") ? raw.slice(0, -1) : raw);
+  if (name === "/dev/null") return null;
+  return name.startsWith(prefix) ? name.slice(prefix.length) : name;
+}
+
+/** The paths from a `diff --git` header line, for sections without `---`/`+++`. */
+function headerPaths(header: string): { oldPath: string; newPath: string } | null {
+  if (header.startsWith('"')) {
+    const first = readCQuoted(header, 0);
+    if (!first) return null;
+    const rest = header.slice(first.end + 2);
+    const second = rest.startsWith('"') ? unquoteCPath(rest) : rest;
+    return {
+      oldPath: first.value.replace(/^a\//, ""),
+      newPath: second.replace(/^b\//, ""),
+    };
+  }
+  // Without a rename both halves are the same path, which settles where the
+  // header splits no matter what the path contains.
+  if ((header.length - 5) % 2 === 0) {
+    const path = header.slice(2, 2 + (header.length - 5) / 2);
+    if (header === `a/${path} b/${path}`) return { oldPath: path, newPath: path };
+  }
+  const match = header.match(/^a\/(.*) b\/(.*)$/);
+  if (!match) return null;
+  return { oldPath: match[1], newPath: match[2] };
+}
+
+/** Undoes git's C-style quoting of a path; a path without quotes is returned as is. */
+function unquoteCPath(raw: string): string {
+  if (!raw.startsWith('"')) return raw;
+  return readCQuoted(raw, 0)?.value ?? raw;
+}
+
+const C_ESCAPES: Record<string, number> = {
+  a: 7,
+  b: 8,
+  t: 9,
+  n: 10,
+  v: 11,
+  f: 12,
+  r: 13,
+  '"': 34,
+  "\\": 92,
+};
+
+/**
+ * Reads the quoted string starting at `start`, returning its value and the
+ * index of the closing quote. Octal escapes are bytes of UTF-8, so the value
+ * is assembled as bytes and decoded once at the end.
+ */
+function readCQuoted(text: string, start: number): { value: string; end: number } | null {
+  const bytes: number[] = [];
+  const encoder = new TextEncoder();
+  for (let i = start + 1; i < text.length; i++) {
+    const ch = String.fromCodePoint(text.codePointAt(i) ?? 0);
+    if (ch === '"') return { value: new TextDecoder().decode(new Uint8Array(bytes)), end: i };
+    if (ch !== "\\") {
+      bytes.push(...encoder.encode(ch));
+      // A character outside the BMP is two code units long.
+      i += ch.length - 1;
+      continue;
+    }
+    const next = text[i + 1] ?? "";
+    const octal = text.slice(i + 1, i + 4);
+    if (/^[0-7]{3}$/.test(octal)) {
+      bytes.push(parseInt(octal, 8));
+      i += 3;
+    } else if (next in C_ESCAPES) {
+      bytes.push(C_ESCAPES[next]);
+      i += 1;
+    } else {
+      bytes.push(...encoder.encode(next));
+      i += 1;
+    }
+  }
+  return null;
 }
 
 export class GitError extends Error {
