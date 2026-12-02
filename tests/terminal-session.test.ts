@@ -265,6 +265,25 @@ describe("trying again", () => {
   });
 });
 
+describe("a shell writing faster than the terminal draws", () => {
+  it("is paused while xterm has too much waiting, and resumed once it caught up", async () => {
+    makeSession(() => Promise.resolve(launchWith("pipe")));
+    await flush();
+    const proc = spawned[0];
+    const terminal = terminals[0];
+    terminal.callbacks.length = 0;
+
+    const megabyte = new Uint8Array(1024 * 1024);
+    proc.stdout.emit(megabyte);
+    expect(proc.stdout.paused).toBe(true);
+    expect(proc.stderr.paused).toBe(true);
+
+    for (const done of terminal.callbacks.splice(0)) done();
+    expect(proc.stdout.paused).toBe(false);
+    expect(proc.stderr.paused).toBe(false);
+  });
+});
+
 /**
  * libuv has no SIGHUP on Windows and throws for it, which the session used to
  * take for a process that was already gone — leaving cmd or PowerShell

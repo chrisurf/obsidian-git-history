@@ -4,7 +4,8 @@ import { SearchAddon } from "@xterm/addon-search";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { Platform } from "obsidian";
 import { spawn } from "../utils/node-api";
-import type { SpawnedProcess, WritableStream } from "../utils/node-api";
+import type { ReadableStream, SpawnedProcess, WritableStream } from "../utils/node-api";
+import { OutputFlow } from "./output-flow";
 import { HANDSHAKE, limitationNotice } from "./pty-backend";
 import type { PtyBackendSpec } from "./pty-backend";
 import { HandshakeBuffer } from "./handshake";
@@ -80,6 +81,9 @@ export class TerminalSession {
    * nothing will ever end.
    */
   private disposed = false;
+  /** Backpressure for the current process; a new one per process, so a
+      write still pending for an old one cannot pause or resume the next. */
+  private flow: OutputFlow | null = null;
 
   constructor(
     id: string,
@@ -260,6 +264,10 @@ export class TerminalSession {
       return;
     }
     this.shellProcess = proc;
+    this.flow = new OutputFlow(
+      (data, done) => this.terminal.write(data, done),
+      (paused) => pauseOutput(proc, paused),
+    );
 
     this.handshake = launch.spec.handshake ? new HandshakeBuffer(HANDSHAKE) : null;
     if (this.handshake) {
@@ -305,11 +313,16 @@ export class TerminalSession {
       // Only now: before the bridge has its pty open there is nothing on the
       // other end to read what we would type.
       this.sendPrelude();
-      if (released.length > 0) this.terminal.write(released);
+      if (released.length > 0) this.output(released);
       return;
     }
 
-    this.terminal.write(bytes);
+    this.output(bytes);
+  }
+
+  private output(bytes: Uint8Array): void {
+    if (this.flow) this.flow.push(bytes);
+    else this.terminal.write(bytes);
   }
 
   /**
@@ -423,6 +436,18 @@ export class TerminalSession {
 
   private notify(): void {
     for (const handler of this.stateHandlers) handler();
+  }
+}
+
+/** A process's output as Node hands it over, which can also be paused. */
+type PausableOutput = ReadableStream & { pause?: () => void; resume?: () => void };
+
+/** Stops or restarts reading a process's output while the terminal catches up. */
+function pauseOutput(proc: SpawnedProcess, paused: boolean): void {
+  for (const stream of [proc.stdout, proc.stderr]) {
+    const output: PausableOutput | null = stream;
+    if (paused) output?.pause?.();
+    else output?.resume?.();
   }
 }
 
