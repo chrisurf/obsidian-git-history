@@ -215,3 +215,21 @@ describe("diff details", () => {
     expect(lines.find((l) => l.content === "ours")?.type).toBe("context");
   });
 });
+
+describe("free text in list output", () => {
+  it("keeps a stash message that contains a pipe whole", async () => {
+    const repo = makeRepo({ commit: true });
+    writeFileSync(join(repo, "a.txt"), "changed\n");
+    git(repo, "stash", "push", "-q", "-m", "a|b");
+    const [entry] = await new GitService(repo).stashList();
+    expect(entry.message).toContain("a|b");
+    expect(Number.isNaN(entry.date.getTime())).toBe(false);
+  });
+
+  it("keeps a branch name that contains a pipe whole", async () => {
+    const repo = makeRepo({ commit: true });
+    git(repo, "branch", "a|b");
+    const names = (await new GitService(repo).branches()).map((b) => b.name);
+    expect(names).toContain("a|b");
+  });
+});

@@ -528,12 +528,14 @@ export class GitService {
       "branch",
       "-a",
       "-vv",
-      "--format=%(refname:short)|%(HEAD)|%(upstream:short)|%(upstream:track,nobracket)",
+      // NUL between the fields: a branch name may contain "|", which used
+      // to be the separator and shifted every field after it.
+      "--format=%(refname:short)%00%(HEAD)%00%(upstream:short)%00%(upstream:track,nobracket)",
     ]);
     const result: BranchInfo[] = [];
     for (const line of out.split("\n")) {
       if (!line.trim()) continue;
-      const [name, head, tracking, trackInfo] = line.split("|");
+      const [name, head, tracking, trackInfo] = line.split("\0");
       let ahead = 0;
       let behind = 0;
       if (trackInfo) {
@@ -892,12 +894,14 @@ export class GitService {
 
   async stashList(): Promise<StashEntry[]> {
     try {
-      const out = await this.exec(["stash", "list", "--format=%gd|%gs|%aI"]);
+      // NUL between the fields, since a stash message is free text: with "|"
+      // a message holding one was cut there and the date read from the rest.
+      const out = await this.exec(["stash", "list", "--format=%gd%x00%gs%x00%aI"]);
       return out
         .split("\n")
         .filter(Boolean)
         .map((line) => {
-          const [ref, message, dateStr] = line.split("|");
+          const [ref, message, dateStr] = line.split("\0");
           const index = parseInt(ref.replace("stash@{", "").replace("}", ""));
           return { index, message, date: new Date(dateStr) };
         });
