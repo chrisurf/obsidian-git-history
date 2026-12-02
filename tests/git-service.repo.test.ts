@@ -250,6 +250,19 @@ describe("local and remote branches", () => {
   });
 });
 
+describe("unstageAll", () => {
+  it("unstages everything in a repository without commits", async () => {
+    const repo = makeRepo();
+    writeFileSync(join(repo, "first.md"), "x\n");
+    git(repo, "add", ".");
+    const service = new GitService(repo);
+
+    await service.unstageAll();
+
+    expect((await service.status()).every((f) => !f.staged)).toBe(true);
+  });
+});
+
 describe("free text in list output", () => {
   it("keeps a stash message that contains a pipe whole", async () => {
     const repo = makeRepo({ commit: true });

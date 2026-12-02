@@ -311,7 +311,10 @@ export class GitService {
   }
 
   async unstageAll(): Promise<void> {
-    await this.enqueue(() => this.exec(["reset", "HEAD"]));
+    // No HEAD argument: in a repository without commits there is no HEAD to
+    // name, and `reset HEAD` failed there. Left out, git resets to the empty
+    // tree in that case, which is exactly what unstaging everything means.
+    await this.enqueue(() => this.exec(["reset", "-q"]));
   }
 
   /** Puts the worktree half of each entry back to what the index holds. */
