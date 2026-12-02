@@ -28,6 +28,33 @@ export function withoutHunks(fileDiff: FileDiff): string {
   return "No differences found";
 }
 
+/**
+ * A diff line as the parser may hand it over: `noEol` marks the line that
+ * git followed with `\ No newline at end of file`, i.e. the last line of a
+ * file that does not end in a newline, on the side the line belongs to.
+ */
+type PatchLine = DiffLine & { noEol?: boolean };
+
+/**
+ * One hunk as a patch `git apply` accepts.
+ *
+ * The no-newline marker has to come back after the lines that carried it.
+ * Without it the patch claims the file ends in a newline, git finds a file
+ * that does not, and staging or reverting the last hunk of such a file —
+ * every note whose last line was typed without pressing Enter — failed with
+ * "patch does not apply".
+ */
+export function buildHunkPatch(path: string, hunk: DiffHunk): string {
+  let patch = `--- a/${path}\n+++ b/${path}\n`;
+  patch += `@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@\n`;
+  for (const line of hunk.lines as PatchLine[]) {
+    const sign = line.type === "add" ? "+" : line.type === "del" ? "-" : " ";
+    patch += `${sign}${line.content}\n`;
+    if (line.noEol) patch += "\\ No newline at end of file\n";
+  }
+  return patch;
+}
+
 type TokenType =
   | "keyword"
   | "string"
@@ -1129,14 +1156,7 @@ export class DiffView extends ItemView {
   }
 
   private buildPatch(path: string, hunk: DiffHunk): string {
-    let patch = `--- a/${path}\n+++ b/${path}\n`;
-    patch += `@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@\n`;
-    for (const line of hunk.lines) {
-      if (line.type === "add") patch += `+${line.content}\n`;
-      else if (line.type === "del") patch += `-${line.content}\n`;
-      else patch += ` ${line.content}\n`;
-    }
-    return patch;
+    return buildHunkPatch(path, hunk);
   }
 
   async onClose(): Promise<void> {
