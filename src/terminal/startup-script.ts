@@ -104,6 +104,11 @@ interface ShellStartup {
  * Whichever of the two paths survives the user's configuration, the script is
  * loaded exactly once — the flag, not the hook removal, is what guarantees the
  * "once".
+ *
+ * ZDOTDIR is handed back only while it still points here. A `.zshenv` that
+ * moved it on has said where the user wants it, and putting back the value the
+ * session started with would undo that; one that was never set goes back to
+ * being unset rather than to `$HOME`.
  */
 function zshEnv(ctx: StartupContext): string {
   return [
@@ -111,6 +116,7 @@ function zshEnv(ctx: StartupContext): string {
     "#",
     "# zsh reads its files from $ZDOTDIR, which points at this directory for the",
     "# length of this session. Each file here hands straight back to your own.",
+    '[ -n "$GIT_HISTORY_ZDOTDIR" ] && git_history_had_zdotdir=1',
     ": ${GIT_HISTORY_ZDOTDIR:=$HOME}",
     '[ -r "$GIT_HISTORY_ZDOTDIR/.zshenv" ] && . "$GIT_HISTORY_ZDOTDIR/.zshenv"',
     "",
@@ -118,8 +124,14 @@ function zshEnv(ctx: StartupContext): string {
     '  [ -n "$GIT_HISTORY_LOADED" ] && return 0',
     "  GIT_HISTORY_LOADED=1",
     "  add-zsh-hook -d precmd git_history_startup 2>/dev/null",
-    "  ZDOTDIR=$GIT_HISTORY_ZDOTDIR",
-    "  unset GIT_HISTORY_ZDOTDIR",
+    `  if [ "$ZDOTDIR" = ${shQuote(ctx.dir)} ]; then`,
+    '    if [ -n "$git_history_had_zdotdir" ]; then',
+    "      ZDOTDIR=$GIT_HISTORY_ZDOTDIR",
+    "    else",
+    "      unset ZDOTDIR",
+    "    fi",
+    "  fi",
+    "  unset GIT_HISTORY_ZDOTDIR git_history_had_zdotdir",
     `  source ${shQuote(ctx.script)}`,
     "}",
     "autoload -Uz add-zsh-hook 2>/dev/null && add-zsh-hook precmd git_history_startup",

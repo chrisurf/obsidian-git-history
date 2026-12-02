@@ -3,7 +3,7 @@ import { describe, it, expect } from "vitest";
 import { spawnSync } from "child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { join } from "path";
+import { dirname, join } from "path";
 import { injectionFor, shellCommand } from "../src/terminal/startup-script";
 
 /**
@@ -27,8 +27,11 @@ const installed = (shell: string): boolean =>
   spawnSync("/bin/sh", ["-c", `command -v ${shell}`]).status === 0;
 
 interface Home {
-  /** Files the user already had, written before the shell is started. */
+  /** Files the user already had, written before the shell is started. Paths
+      relative to the home directory, subdirectories included. */
   files: Record<string, string>;
+  /** Name of the session directory, for paths a shell might trip over. */
+  sessionName?: string;
 }
 
 /**
@@ -37,12 +40,13 @@ interface Home {
  */
 function run(shell: string, home: Home, probe: string): string {
   const root = mkdtempSync(join(tmpdir(), "gh-shell-test-"));
-  const dir = join(root, "session");
+  const dir = join(root, home.sessionName ?? "session");
   const homeDir = join(root, "home");
   mkdirSync(dir);
   mkdirSync(homeDir);
 
   for (const [name, content] of Object.entries(home.files)) {
+    mkdirSync(dirname(join(homeDir, name)), { recursive: true });
     writeFileSync(join(homeDir, name), `${content}\n`);
   }
 
@@ -83,23 +87,30 @@ describe.skipIf(!installed("zsh"))("zsh, for real", () => {
    * The reason there is a precmd hook as well as a .zshrc. A configuration
    * that keeps zsh out of $HOME sets ZDOTDIR in its own .zshenv, which takes
    * every later file away from the session's directory — .zshrc included.
+   * Pointing it somewhere other than $HOME is what tells a hook that keeps the
+   * redirect apart from one that resets it to where the session started.
    */
-  it("still loads it when the user's own .zshenv redirects ZDOTDIR", () => {
+  it("still loads it when the user's own .zshenv redirects ZDOTDIR, and keeps the redirect", () => {
     const output = run(
       "zsh",
-      { files: { ".zshenv": "export ZDOTDIR=$HOME", ".zshrc": "GH_ZSHRC=yes" } },
-      probe("GH_MARKER", "GH_ZSHRC"),
+      {
+        files: {
+          ".zshenv": "export ZDOTDIR=$HOME/.config/zsh",
+          ".config/zsh/.zshrc": "GH_ZSHRC=yes",
+        },
+      },
+      probe("GH_MARKER", "GH_ZSHRC", "ZDOTDIR", "HOME"),
     );
-    expect(line(output)).toContain("GH_MARKER=loaded-ok");
-    expect(line(output)).toContain("GH_ZSHRC=yes");
+    const result = line(output);
+    expect(result).toContain("GH_MARKER=loaded-ok");
+    expect(result).toContain("GH_ZSHRC=yes");
+    const home = /HOME=(\S*)/.exec(result)?.[1];
+    expect(result).toContain(`ZDOTDIR=${home}/.config/zsh`);
   });
 
-  it("hands ZDOTDIR back before the session is used", () => {
-    const output = run("zsh", { files: {} }, probe("ZDOTDIR", "HOME"));
-    const result = line(output);
-    const zdotdir = /ZDOTDIR=(\S*)/.exec(result)?.[1];
-    const home = /HOME=(\S*)/.exec(result)?.[1];
-    expect(zdotdir).toBe(home);
+  it("hands an unset ZDOTDIR back unset before the session is used", () => {
+    const output = run("zsh", { files: {} }, 'echo "RESULT ZDOTDIR=${ZDOTDIR-unset}"\n');
+    expect(line(output)).toContain("ZDOTDIR=unset");
   });
 });
 

@@ -78,8 +78,11 @@ describe("zsh", () => {
     expect(zshenv).toContain('[ -n "$GIT_HISTORY_LOADED" ] && return 0');
   });
 
-  it("puts ZDOTDIR back before handing the session over", () => {
-    expect(file(injection, ".zshenv")).toContain("ZDOTDIR=$GIT_HISTORY_ZDOTDIR");
+  it("puts ZDOTDIR back before handing the session over, but only its own", () => {
+    const zshenv = file(injection, ".zshenv");
+    expect(zshenv).toContain("ZDOTDIR=$GIT_HISTORY_ZDOTDIR");
+    expect(zshenv).toContain(`if [ "$ZDOTDIR" = '${DIR}' ]; then`);
+    expect(zshenv).toContain("unset ZDOTDIR");
   });
 
   it("keeps the login shell it always started", () => {
