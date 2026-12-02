@@ -3409,13 +3409,8 @@
   background: var(--color-pink);
 }
 
-/* "Custom" is a colour wheel until a colour is picked, then that colour. The
-   native picker lies invisibly over it, so the swatch opens the system's own
-   colour dialog without the browser's square input showing. */
+/* "Custom" is a colour wheel until a colour is picked, then that colour. */
 .gs-appearance-color-custom {
-  position: relative;
-  display: block;
-  overflow: hidden;
   background: conic-gradient(
     hsl(0deg 80% 60%),
     hsl(60deg 80% 55%),
@@ -3429,17 +3424,6 @@
 
 .gs-appearance-color.gs-terminal-color-custom {
   background: var(--gs-session-color);
-}
-
-.gs-appearance-color-picker {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  padding: 0;
-  border: none;
-  opacity: 0;
-  cursor: pointer;
 }
 
 .gs-appearance-color-hex {
@@ -3471,6 +3455,92 @@
   display: none;
 }
 
+/* Saturation and brightness for the hue on the slider: the hue underneath,
+   white fading in from the left, black from the bottom. */
+.gs-cp {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 4px 0;
+}
+
+.gs-cp-area {
+  --gs-cp-hue: #f00;
+  --gs-cp-x: 100%;
+  --gs-cp-y: 0%;
+  position: relative;
+  height: 120px;
+  border-radius: 6px;
+  background:
+    linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, transparent),
+    var(--gs-cp-hue);
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.gs-cp-thumb {
+  position: absolute;
+  left: var(--gs-cp-x);
+  top: var(--gs-cp-y);
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 50%);
+  pointer-events: none;
+  opacity: 0.45;
+}
+
+.gs-cp-area.gs-cp-active .gs-cp-thumb {
+  opacity: 1;
+}
+
+.gs-cp-hue.gs-cp-hue {
+  width: 100%;
+  height: 12px;
+  margin: 0;
+  border-radius: 6px;
+  background: linear-gradient(
+    to right,
+    #f00 0%,
+    #ff0 16.67%,
+    #0f0 33.33%,
+    #0ff 50%,
+    #00f 66.67%,
+    #f0f 83.33%,
+    #f00 100%
+  );
+  appearance: none;
+}
+
+.gs-cp-hue::-webkit-slider-thumb {
+  width: 14px;
+  height: 14px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 50%);
+  appearance: none;
+  cursor: pointer;
+}
+
+/* The icons scroll in a box of their own, so the wheel goes through the whole
+   library while the colour controls above stay put. */
+.gs-appearance-icon-scroll {
+  max-height: 260px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.gs-appearance-icon-scroll .gs-appearance-icon-label {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 4px;
+  background: var(--modal-background, var(--background-primary));
+}
+
 .gs-appearance-icons {
   display: grid;
   grid-template-columns: repeat(8, 1fr);
@@ -3499,39 +3569,39 @@
 
 /* The grid is tinted with the colour that is currently picked, so a colour is
    previewed on every icon before a glyph is chosen. */
-.gs-appearance-icon.gs-terminal-color-red {
+.gs-appearance-icon-scroll.gs-terminal-color-red .gs-appearance-icon {
   color: var(--color-red);
 }
 
-.gs-appearance-icon.gs-terminal-color-orange {
+.gs-appearance-icon-scroll.gs-terminal-color-orange .gs-appearance-icon {
   color: var(--color-orange);
 }
 
-.gs-appearance-icon.gs-terminal-color-yellow {
+.gs-appearance-icon-scroll.gs-terminal-color-yellow .gs-appearance-icon {
   color: var(--color-yellow);
 }
 
-.gs-appearance-icon.gs-terminal-color-green {
+.gs-appearance-icon-scroll.gs-terminal-color-green .gs-appearance-icon {
   color: var(--color-green);
 }
 
-.gs-appearance-icon.gs-terminal-color-cyan {
+.gs-appearance-icon-scroll.gs-terminal-color-cyan .gs-appearance-icon {
   color: var(--color-cyan);
 }
 
-.gs-appearance-icon.gs-terminal-color-blue {
+.gs-appearance-icon-scroll.gs-terminal-color-blue .gs-appearance-icon {
   color: var(--color-blue);
 }
 
-.gs-appearance-icon.gs-terminal-color-purple {
+.gs-appearance-icon-scroll.gs-terminal-color-purple .gs-appearance-icon {
   color: var(--color-purple);
 }
 
-.gs-appearance-icon.gs-terminal-color-pink {
+.gs-appearance-icon-scroll.gs-terminal-color-pink .gs-appearance-icon {
   color: var(--color-pink);
 }
 
-.gs-appearance-icon.gs-terminal-color-custom {
+.gs-appearance-icon-scroll.gs-terminal-color-custom .gs-appearance-icon {
   color: var(--gs-session-color);
 }
 

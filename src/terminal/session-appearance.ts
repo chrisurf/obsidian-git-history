@@ -284,3 +284,46 @@ export function availableIcons(known?: readonly string[]): readonly string[] {
   // icons: fall back to the full pool rather than showing an empty picker.
   return filtered.length ? filtered : SESSION_ICONS;
 }
+
+/** A colour as the picker holds it: hue 0–360, saturation and value 0–1. */
+export interface Hsv {
+  h: number;
+  s: number;
+  v: number;
+}
+
+/** The `#rrggbb` for a point in the picker. */
+export function hsvToHex({ h, s, v }: Hsv): string {
+  const hue = (((h % 360) + 360) % 360) / 60;
+  const clamp = (n: number): number => Math.min(1, Math.max(0, n));
+  const sat = clamp(s);
+  const val = clamp(v);
+  const channel = (n: number): string => {
+    const k = (n + hue) % 6;
+    const c = val - val * sat * Math.max(0, Math.min(k, 4 - k, 1));
+    return Math.round(c * 255)
+      .toString(16)
+      .padStart(2, "0");
+  };
+  return `#${channel(5)}${channel(3)}${channel(1)}`;
+}
+
+/**
+ * Where a hex colour sits in the picker, or null for anything that is not one.
+ * Grey has no hue of its own; it comes back as 0 and the caller keeps the hue
+ * the slider was on.
+ */
+export function hexToHsv(value: string): Hsv | null {
+  const hex = normalizeHexColor(value);
+  if (!hex) return null;
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const max = Math.max(r, g, b);
+  const d = max - Math.min(r, g, b);
+  let h = 0;
+  if (d > 0) {
+    if (max === r) h = ((g - b) / d) % 6;
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+  }
+  return { h: (h * 60 + 360) % 360, s: max === 0 ? 0 : d / max, v: max };
+}

@@ -92,7 +92,9 @@ describe("session palette", () => {
     for (const color of SESSION_COLORS) {
       expect(css).toContain(`.gs-terminal-tab.gs-terminal-color-${color.id}`);
       expect(css).toContain(`.gs-appearance-color.gs-terminal-color-${color.id}`);
-      expect(css).toContain(`.gs-appearance-icon.gs-terminal-color-${color.id}`);
+      expect(css).toContain(
+        `.gs-appearance-icon-scroll.gs-terminal-color-${color.id} .gs-appearance-icon`,
+      );
     }
   });
 
@@ -194,7 +196,11 @@ describe("custom colours", () => {
   });
 
   it("has stylesheet rules that read the variable wherever a tint is shown", () => {
-    for (const where of [".gs-terminal-tab", ".gs-appearance-color", ".gs-appearance-icon"]) {
+    for (const where of [
+      ".gs-terminal-tab",
+      ".gs-appearance-color",
+      ".gs-appearance-icon-scroll",
+    ]) {
       expect(css).toContain(`${where}.${CUSTOM_COLOR_CLASS}`);
     }
     expect(css).toContain(`var(${CUSTOM_COLOR_VAR})`);
@@ -243,5 +249,26 @@ describe("the full icon library", () => {
   it("falls back to the default for an icon that disappeared", () => {
     expect(resolveIcon("rocket", known)).toBe("rocket");
     expect(resolveIcon("gone-in-a-later-release", known)).toBe(DEFAULT_SESSION_ICON);
+  });
+});
+
+import { hexToHsv, hsvToHex } from "../src/terminal/session-appearance";
+
+describe("the colour picker's colour model", () => {
+  it("turns a point in the picker into hex", () => {
+    expect(hsvToHex({ h: 0, s: 1, v: 1 })).toBe("#ff0000");
+    expect(hsvToHex({ h: 120, s: 1, v: 1 })).toBe("#00ff00");
+    expect(hsvToHex({ h: 240, s: 1, v: 0.5 })).toBe("#000080");
+    expect(hsvToHex({ h: 200, s: 0, v: 1 })).toBe("#ffffff");
+    expect(hsvToHex({ h: 360, s: 1, v: 1 })).toBe("#ff0000");
+  });
+
+  it("finds a hex colour in the picker again", () => {
+    for (const hex of ["#ff7a59", "#3366ff", "#12ab34", "#808080", "#000000"]) {
+      const hsv = hexToHsv(hex);
+      expect(hsv && hsvToHex(hsv)).toBe(hex);
+    }
+    expect(hexToHsv("#0f0")).toEqual({ h: 120, s: 1, v: 1 });
+    expect(hexToHsv("nope")).toBeNull();
   });
 });

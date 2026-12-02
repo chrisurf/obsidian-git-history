@@ -22,7 +22,7 @@ vi.mock("obsidian", async (importOriginal) => {
 
 import { SessionAppearanceModal } from "../src/components/session-appearance-modal";
 import type { SessionAppearance } from "../src/components/session-appearance-modal";
-import { ICON_SEARCH_LIMIT, SESSION_ICONS } from "../src/terminal/session-appearance";
+import { SESSION_ICONS } from "../src/terminal/session-appearance";
 
 /** A registry shaped like Obsidian's: every Lucide icon, prefixed. */
 const LUCIDE = [
@@ -51,7 +51,13 @@ function open(start: SessionAppearance = { icon: "terminal" }) {
       (el) => el.getAttribute("aria-label") ?? "",
     );
   const text = (cls: string): string => root.querySelector(cls)?.textContent ?? "";
-  return { root, type, icons, text, changes };
+  const labels = (): string[] =>
+    Array.from(root.querySelectorAll(".gs-appearance-icon-label")).map(
+      (el) => el.textContent ?? "",
+    );
+  const scroll = root.querySelector<HTMLElement>(".gs-appearance-icon-scroll");
+  if (!scroll) throw new Error("no icon scroll box");
+  return { root, type, icons, text, labels, scroll, changes };
 }
 
 beforeEach(() => {
@@ -60,21 +66,35 @@ beforeEach(() => {
 
 describe("the custom colour", () => {
   const controls = (root: HTMLElement) => {
-    const picker = root.querySelector<HTMLInputElement>(".gs-appearance-color-picker");
+    const hue = root.querySelector<HTMLInputElement>(".gs-cp-hue");
+    const area = root.querySelector<HTMLElement>(".gs-cp-area");
     const hex = root.querySelector<HTMLInputElement>(".gs-appearance-color-hex");
     const swatch = root.querySelector<HTMLElement>(".gs-appearance-color-custom");
-    if (!picker || !hex || !swatch) throw new Error("no custom colour controls");
-    return { picker, hex, swatch };
+    if (!hue || !area || !hex || !swatch) throw new Error("no custom colour controls");
+    return { hue, area, hex, swatch };
   };
 
-  it("applies a colour from the picker, stored as hex", () => {
-    const sheet = open();
-    const { picker, swatch } = controls(sheet.root);
-    picker.value = "#3366ff";
-    picker.dispatchEvent(new Event("input"));
-    expect(sheet.changes.at(-1)).toEqual({ icon: "terminal", color: "#3366ff" });
+  it("applies a colour from the hue slider, stored as hex", () => {
+    const sheet = open({ icon: "terminal", color: "#ff0000" });
+    const { hue, swatch } = controls(sheet.root);
+    hue.value = "240";
+    hue.dispatchEvent(new Event("input"));
+    expect(sheet.changes.at(-1)).toEqual({ icon: "terminal", color: "#0000ff" });
     expect(swatch.hasClass("gs-appearance-selected")).toBe(true);
-    expect(swatch.style.getPropertyValue("--gs-session-color")).toBe("#3366ff");
+    expect(swatch.style.getPropertyValue("--gs-session-color")).toBe("#0000ff");
+  });
+
+  it("picks saturation and brightness where the field is clicked", () => {
+    const sheet = open({ icon: "terminal", color: "#ff0000" });
+    const { area } = controls(sheet.root);
+    area.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100 }) as DOMRect;
+    area.dispatchEvent(new PointerEvent("pointerdown", { clientX: 0, clientY: 0, bubbles: true }));
+    expect(sheet.changes.at(-1)?.color).toBe("#ffffff");
+    area.dispatchEvent(
+      new PointerEvent("pointermove", { clientX: 100, clientY: 50, bubbles: true }),
+    );
+    expect(sheet.changes.at(-1)?.color).toBe("#800000");
+    expect(area.style.getPropertyValue("--gs-cp-y")).toBe("50%");
   });
 
   it("applies a typed hex once it is one, and flags one that is not", () => {
@@ -93,9 +113,8 @@ describe("the custom colour", () => {
 
   it("tints the icon grid with the custom colour", () => {
     const sheet = open({ icon: "terminal", color: "#3366ff" });
-    const cell = sheet.root.querySelector<HTMLElement>(".gs-appearance-icon");
-    expect(cell?.hasClass("gs-terminal-color-custom")).toBe(true);
-    expect(cell?.style.getPropertyValue("--gs-session-color")).toBe("#3366ff");
+    expect(sheet.scroll.hasClass("gs-terminal-color-custom")).toBe(true);
+    expect(sheet.scroll.style.getPropertyValue("--gs-session-color")).toBe("#3366ff");
     expect(controls(sheet.root).hex.value).toBe("#3366ff");
   });
 
@@ -110,16 +129,26 @@ describe("the custom colour", () => {
 });
 
 describe("the icon search", () => {
-  it("shows the curated pool as suggestions while nothing is typed", () => {
+  it("shows the curated pool, then every icon, while nothing is typed", () => {
     const sheet = open();
-    expect(sheet.text(".gs-appearance-icon-label")).toBe("Suggested");
-    expect(sheet.icons()).toEqual([...SESSION_ICONS]);
+    expect(sheet.labels()).toEqual(["Suggested", `All icons (${LUCIDE.length})`]);
+    expect(sheet.icons().slice(0, SESSION_ICONS.length)).toEqual([...SESSION_ICONS]);
+    expect(sheet.icons().length).toBeGreaterThan(SESSION_ICONS.length);
+  });
+
+  /** Drawing the whole library at once is what would make the sheet slow. */
+  it("draws the library a batch at a time as the grid scrolls to its end", () => {
+    const sheet = open();
+    const first = sheet.icons().length;
+    expect(first).toBeLessThan(SESSION_ICONS.length + LUCIDE.length);
+    for (let i = 0; i < 10; i++) sheet.scroll.dispatchEvent(new Event("scroll"));
+    expect(sheet.icons()).toHaveLength(SESSION_ICONS.length + LUCIDE.length);
   });
 
   it("finds an icon from the full library that is not in the pool", () => {
     const sheet = open();
     sheet.type("rocket");
-    expect(sheet.text(".gs-appearance-icon-label")).toBe("Matches");
+    expect(sheet.labels()).toEqual(["Matches (1)"]);
     expect(sheet.icons()).toEqual(["rocket"]);
   });
 
@@ -131,12 +160,12 @@ describe("the icon search", () => {
     expect(found.indexOf("bar-chart")).toBeLessThan(found.indexOf("flowchart"));
   });
 
-  /** Drawing every icon on a keystroke is what would make the sheet slow. */
-  it("draws at most a grid's worth and says that typing narrows it", () => {
+  it("lists every match, however many", () => {
     const sheet = open();
     sheet.type("shape");
-    expect(sheet.icons()).toHaveLength(ICON_SEARCH_LIMIT);
-    expect(sheet.text(".gs-appearance-icon-note")).toContain(`of 300`);
+    for (let i = 0; i < 5; i++) sheet.scroll.dispatchEvent(new Event("scroll"));
+    expect(sheet.icons()).toHaveLength(300);
+    expect(sheet.labels()).toEqual(["Matches (300)"]);
   });
 
   it("says so when nothing matches", () => {
@@ -150,7 +179,7 @@ describe("the icon search", () => {
     const sheet = open();
     sheet.type("rocket");
     sheet.type("  ");
-    expect(sheet.icons()).toEqual([...SESSION_ICONS]);
+    expect(sheet.labels()[0]).toBe("Suggested");
   });
 
   it("hands a picked icon from the full library to the session", () => {
