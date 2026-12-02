@@ -1896,12 +1896,7 @@ describe("SourceControlView — commit and push", () => {
 
   it("keeps the previous message when amending with an empty message box", async () => {
     const amends: { msg: string; opts: unknown }[] = [];
-    const logCalls: unknown[] = [];
     const { view } = await mount([], {}, IN_SYNC, {
-      log: async (opts: unknown) => {
-        logCalls.push(opts);
-        return [{ hash: "h", message: "Original subject", body: "Body line" }];
-      },
       commit: async (msg: string, opts: unknown) => {
         amends.push({ msg, opts });
       },
@@ -1909,8 +1904,7 @@ describe("SourceControlView — commit and push", () => {
 
     await (view as unknown as { doAmend(): Promise<void> }).doAmend();
 
-    expect(amends).toEqual([{ msg: "Original subject\n\nBody line", opts: { amend: true } }]);
-    expect(logCalls).toContainEqual({ maxCount: 1, branch: "HEAD" });
+    expect(amends).toEqual([{ msg: "", opts: { amend: true, noEdit: true } }]);
   });
 
   it("amends with the typed message when there is one", async () => {

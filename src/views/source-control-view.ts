@@ -716,25 +716,16 @@ export class SourceControlView extends ItemView {
   private async doAmend(): Promise<void> {
     const input = this.commitInput;
     try {
-      const msg = input?.value?.trim() || (await this.previousCommitMessage());
-      if (!msg) {
-        new Notice("Nothing to amend: the previous commit could not be read");
-        return;
-      }
-      await this.store.runTask("Amending", () => this.git.commit(msg, { amend: true }));
+      const msg = input?.value?.trim() ?? "";
+      await this.store.runTask("Amending", () =>
+        this.git.commit(msg, { amend: true, noEdit: !msg }),
+      );
       if (input) input.value = "";
       await this.store.refresh();
       new Notice("Amended");
     } catch (err: unknown) {
       await this.plugin.reportGitFailure("Amend", err);
     }
-  }
-
-  /** The full message of HEAD, subject and body, as the amend should keep it. */
-  private async previousCommitMessage(): Promise<string> {
-    const [head] = await this.git.log({ maxCount: 1, branch: "HEAD" });
-    if (!head) return "";
-    return head.body ? `${head.message}\n\n${head.body}` : head.message;
   }
 
   private updateCommitBtnState(): void {

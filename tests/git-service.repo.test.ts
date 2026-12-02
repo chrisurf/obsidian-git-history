@@ -340,3 +340,20 @@ describe("free text in list output", () => {
     expect(names).toContain("a|b");
   });
 });
+
+describe("amend without a new message", () => {
+  it("keeps the previous message byte for byte", async () => {
+    const repo = makeRepo({ commit: true });
+    git(repo, "commit", "-q", "--amend", "-m", "Subject\nwrapped", "-m", "Body");
+    const before = git(repo, "log", "-1", "--format=%B");
+    writeFileSync(join(repo, "b.txt"), "new\n");
+    git(repo, "add", "b.txt");
+
+    await new GitService(repo).commit("", { amend: true, noEdit: true });
+
+    expect(git(repo, "log", "-1", "--format=%B")).toBe(before);
+    expect(git(repo, "show", "--name-only", "--format=", "HEAD").trim().split("\n")).toContain(
+      "b.txt",
+    );
+  });
+});

@@ -372,9 +372,18 @@ export class GitService {
     });
   }
 
-  async commit(message: string, opts?: { amend?: boolean; allowEmpty?: boolean }): Promise<void> {
-    const args = ["commit", "-m", message];
-    if (opts?.amend) args.push("--amend");
+  /**
+   * `amend` with `noEdit` keeps the previous message exactly as it was —
+   * line breaks in the subject included, which reading it back through
+   * `git log` and passing it to `-m` would not.
+   */
+  async commit(
+    message: string,
+    opts?: { amend?: boolean; allowEmpty?: boolean; noEdit?: boolean },
+  ): Promise<void> {
+    const args =
+      opts?.amend && opts.noEdit ? ["commit", "--amend", "--no-edit"] : ["commit", "-m", message];
+    if (opts?.amend && !opts.noEdit) args.push("--amend");
     if (opts?.allowEmpty) args.push("--allow-empty");
     await this.enqueue(() => this.exec(args));
   }
