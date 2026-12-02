@@ -264,3 +264,28 @@ describe("trying again", () => {
     expect(shown()).not.toContain("stale");
   });
 });
+
+/**
+ * libuv has no SIGHUP on Windows and throws for it, which the session used to
+ * take for a process that was already gone — leaving cmd or PowerShell
+ * running. There the input is closed and the process terminated instead.
+ */
+describe("ending the shell", () => {
+  it("hangs up on macOS and Linux", async () => {
+    const session = makeSession(() => Promise.resolve(launchWith("pipe")));
+    await flush();
+    session.dispose();
+    expect(spawned[0].signals).toEqual(["SIGHUP"]);
+    expect(spawned[0].stdin.ended).toBe(false);
+  });
+
+  it("closes the input and terminates the process on Windows", async () => {
+    platform.isWin = true;
+    const session = makeSession(() => Promise.resolve(launchWith("pipe")));
+    await flush();
+    spawned[0].killThrows = true;
+    session.dispose();
+    expect(spawned[0].stdin.ended).toBe(true);
+    expect(spawned[0].signals).toEqual([undefined]);
+  });
+});

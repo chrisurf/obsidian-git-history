@@ -4,7 +4,7 @@ import { SearchAddon } from "@xterm/addon-search";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { Platform } from "obsidian";
 import { spawn } from "../utils/node-api";
-import type { SpawnedProcess } from "../utils/node-api";
+import type { SpawnedProcess, WritableStream } from "../utils/node-api";
 import { HANDSHAKE, limitationNotice } from "./pty-backend";
 import type { PtyBackendSpec } from "./pty-backend";
 import { HandshakeBuffer } from "./handshake";
@@ -401,13 +401,10 @@ export class TerminalSession {
   }
 
   private stopProcess(): void {
-    if (!this.shellProcess) return;
-    try {
-      this.shellProcess.kill("SIGHUP");
-    } catch {
-      // already gone
-    }
+    const proc = this.shellProcess;
+    if (!proc) return;
     this.shellProcess = null;
+    endProcess(proc, Platform.isWin);
   }
 
   private writeError(message: string): void {
@@ -426,6 +423,35 @@ export class TerminalSession {
 
   private notify(): void {
     for (const handler of this.stateHandlers) handler();
+  }
+}
+
+/** A process's stdin as Node hands it over, which can also be closed. */
+type ClosableInput = WritableStream & { end?: () => void };
+
+/**
+ * Ends a shell the way its platform understands.
+ *
+ * SIGHUP is what a terminal sends when it goes away, and what a shell expects.
+ * Windows has no such signal: libuv refuses it, the throw used to be taken for
+ * a process that was already gone, and cmd or PowerShell kept running. There
+ * the input is closed — which ends a shell reading from it — and the process is
+ * terminated.
+ */
+export function endProcess(proc: SpawnedProcess, windows: boolean): void {
+  if (windows) {
+    const input: ClosableInput | null = proc.stdin;
+    try {
+      input?.end?.();
+    } catch {
+      // input already closed
+    }
+  }
+  try {
+    if (windows) proc.kill();
+    else proc.kill("SIGHUP");
+  } catch {
+    // already gone
   }
 }
 
