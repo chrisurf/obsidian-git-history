@@ -270,6 +270,43 @@ describe("when it writes", () => {
     expect(badge("Name")).toBe("This vault");
   });
 
+  it("leaves what is being typed into the other field alone", async () => {
+    const git = new FakeGit("local\tuser.name Old Name");
+    await render(git);
+
+    // Typing a new name, then moving on to the email without the name's
+    // blur having written anything yet.
+    input("Name").setValue("New Name");
+    input("Email").setValue("ada@example.com");
+    blur("Email");
+    await flush();
+
+    expect(input("Name").value).toBe("New Name");
+
+    blur("Name");
+    await flush();
+    expect(git.written).toEqual([
+      ["email", "ada@example.com"],
+      ["name", "New Name"],
+    ]);
+  });
+
+  it("leaves a focused field alone when the other one is saved", async () => {
+    const git = new FakeGit("local\tuser.name Old Name");
+    await render(git);
+    container.appendChild(input("Name").inputEl);
+    activeDocument.body.appendChild(container);
+    input("Name").inputEl.focus();
+
+    input("Email").setValue("ada@example.com");
+    blur("Email");
+    await git.setIdentity("name", "Changed Elsewhere");
+    await flush();
+
+    expect(input("Name").value).toBe("Old Name");
+    container.remove();
+  });
+
   /** Git stores whatever it is handed, so this is the only place it is caught. */
   it("refuses an address that is a typo, and puts the field back", async () => {
     const git = new FakeGit("local\tuser.email ada@example.com");
