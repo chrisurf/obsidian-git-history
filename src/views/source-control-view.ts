@@ -17,12 +17,14 @@ import { buildFileTree, collectDirPaths, collectItems } from "../utils/file-tree
 import { CommitFileList } from "./commit-file-list";
 import type { CommitFile } from "./commit-file-list";
 import type { TreeNode } from "../utils/file-tree";
-import { confirmChoice, promptText } from "../utils/prompt";
+import { confirmChoice } from "../utils/prompt";
 import { resolveTemplate } from "../utils/template";
 import { commitButtonState } from "../store/commit-action";
 import type { CommitAction, CommitButtonState } from "../store/commit-action";
 import { extensionOf, fileIcon, supportedFileFilter } from "../utils/file-types";
 import { couldHaveCurrentFile, openCurrentFile } from "../utils/vault-file";
+import { countDiffLines } from "../utils/diff-stats";
+import { trashNewFiles } from "../utils/trash";
 
 type FileTreeNode = TreeNode<FileStatus>;
 
@@ -44,6 +46,8 @@ export class SourceControlView extends ItemView {
   private foldBtn: HTMLButtonElement | null = null;
   private modeBtn: HTMLButtonElement | null = null;
   private expandedDirs = new Set<string>();
+  /** Sections ("staged", "changed", "conflict") the user folded away. */
+  private collapsedSections = new Set<string>();
   /** Every folder currently in the tree, so "expand all" knows its targets. */
   private allDirPaths: string[] = [];
   private activeTab: SidebarTab = "changes";
@@ -86,6 +90,8 @@ export class SourceControlView extends ItemView {
   private changesTabFiles: CommitFileList | null = null;
   private detailFiles: CommitFileList | null = null;
   private selectedCommitForChanges: CommitInfo | null = null;
+  /** Bumped per render of the Changes sub-tab; older renders give way. */
+  private changesPanelGeneration = 0;
 
   constructor(leaf: WorkspaceLeaf, plugin: GitHistoryPlugin) {
     super(leaf);
@@ -479,8 +485,14 @@ export class SourceControlView extends ItemView {
     menu.addSeparator();
     menu.addItem((i) =>
       i
-        .setTitle("Switch branch...")
+        .setTitle("Switch or create branch...")
         .setIcon("git-branch")
+        .onClick(() => void this.plugin.openBranchSwitcher()),
+    );
+    menu.addItem((i) =>
+      i
+        .setTitle("Merge or delete branch...")
+        .setIcon("git-merge")
         .onClick(async () => {
           await this.showBranchMenu(event);
         }),
@@ -498,61 +510,6 @@ export class SourceControlView extends ItemView {
     await this.store.refreshBranches();
     const menu = new Menu();
     const localBranches = this.store.branches.filter((b) => !b.remote);
-    const remoteBranches = this.store.branches.filter((b) => b.remote);
-    for (const b of localBranches) {
-      menu.addItem((i) => {
-        i.setTitle(`${b.current ? "✓ " : "  "}${b.name}`);
-        i.setIcon("git-branch");
-        if (!b.current) {
-          i.onClick(async () => {
-            try {
-              await this.store.runTask(`Switching to ${b.name}`, () => this.git.checkout(b.name));
-              await this.store.refresh();
-              new Notice(`Switched to ${b.name}`);
-            } catch (e: unknown) {
-              new Notice(`${e instanceof Error ? e.message : String(e)}`);
-            }
-          });
-        }
-      });
-    }
-    if (remoteBranches.length > 0) {
-      menu.addSeparator();
-      for (const b of remoteBranches) {
-        menu.addItem((i) => {
-          i.setTitle(`  ${b.name}`);
-          i.setIcon("globe");
-          i.onClick(async () => {
-            try {
-              const local = b.name.replace(/^[^/]+\//, "");
-              await this.store.runTask(`Checking out ${local}`, () => this.git.checkout(local));
-              await this.store.refresh();
-              new Notice(`Switched to ${local}`);
-            } catch (e: unknown) {
-              new Notice(`${e instanceof Error ? e.message : String(e)}`);
-            }
-          });
-        });
-      }
-    }
-    menu.addSeparator();
-    menu.addItem((i) =>
-      i
-        .setTitle("+ create new branch...")
-        .setIcon("plus")
-        .onClick(async () => {
-          const name = await promptText(this.app, "New branch name:");
-          if (name) {
-            try {
-              await this.store.runTask("Creating branch", () => this.git.createBranch(name));
-              await this.store.refresh();
-              new Notice(`Branch '${name}' created and checked out`);
-            } catch (e: unknown) {
-              new Notice(`${e instanceof Error ? e.message : String(e)}`);
-            }
-          }
-        }),
-    );
     menu.addItem((i) =>
       i
         .setTitle("Delete branch...")
@@ -696,23 +653,30 @@ export class SourceControlView extends ItemView {
 
     menu.addItem((i) => {
       i.setTitle("Amend previous commit").setIcon("edit");
-      i.onClick(async () => {
-        const input = this.commitInput;
-        try {
-          const msg = input?.value?.trim() || "";
-          await this.store.runTask("Amending", () =>
-            this.git.commit(msg || "amend", { amend: true }),
-          );
-          if (input) input.value = "";
-          await this.store.refresh();
-          new Notice("Amended");
-        } catch (err: unknown) {
-          await this.plugin.reportGitFailure("Amend", err);
-        }
-      });
+      i.onClick(() => this.doAmend());
     });
 
     menu.showAtMouseEvent(event);
+  }
+
+  /**
+   * Amends the last commit. An empty message box means "keep the message":
+   * amending with a placeholder instead replaced the previous message for
+   * good, which is the one thing an amend that only adds files must not do.
+   */
+  private async doAmend(): Promise<void> {
+    const input = this.commitInput;
+    try {
+      const msg = input?.value?.trim() ?? "";
+      await this.store.runTask("Amending", () =>
+        this.git.commit(msg, { amend: true, noEdit: !msg }),
+      );
+      if (input) input.value = "";
+      await this.store.refresh();
+      new Notice("Amended");
+    } catch (err: unknown) {
+      await this.plugin.reportGitFailure("Amend", err);
+    }
   }
 
   private updateCommitBtnState(): void {
@@ -728,6 +692,7 @@ export class SourceControlView extends ItemView {
       ahead: this.store.ahead,
       behind: this.store.behind,
       hasUpstream: this.store.hasUpstream,
+      detached: this.store.detached,
       hasCommits: this.store.hasCommits,
       merging: this.store.merging,
     });
@@ -765,11 +730,13 @@ export class SourceControlView extends ItemView {
       await this.store.runTask(label, () =>
         this.git.push({ setUpstream: true, remote: "origin", branch: this.store.branch }),
       );
-      await this.store.refresh();
       new Notice("Pushed");
     } catch (e: unknown) {
       new Notice(`Push failed: ${e instanceof Error ? e.message : String(e)}`);
     }
+    // Either way: a failed push can still have set the upstream, and the
+    // ahead count is what tells the user there is something left to push.
+    await this.store.refresh();
   }
 
   /**
@@ -839,18 +806,16 @@ export class SourceControlView extends ItemView {
       // not escape the click handler unseen.
       if (staged.length === 0) await this.git.stageAll();
       await this.store.runTask("Committing", () => this.git.commit(msg));
-      if (this.commitInput) this.commitInput.value = "";
-      new Notice("Committed");
-      if (andPush) {
-        await this.store.runTask("Pushing", () =>
-          this.git.push({ setUpstream: true, remote: "origin", branch: this.store.branch }),
-        );
-        new Notice("Pushed");
-      }
-      await this.store.refresh();
     } catch (e: unknown) {
       await this.plugin.reportGitFailure("Commit", e);
+      return;
     }
+    if (this.commitInput) this.commitInput.value = "";
+    new Notice("Committed");
+    // The commit stands whatever the push does next. A failed push is a push
+    // failure, and the list has to show that the changes are gone from it.
+    if (andPush) await this.doPush();
+    else await this.store.refresh();
   }
 
   /**
@@ -978,7 +943,6 @@ export class SourceControlView extends ItemView {
 
     const headerLeft = header.createDiv("gs-section-left");
     const chevron = headerLeft.createSpan("gs-section-chevron");
-    setIcon(chevron, "chevron-down");
     headerLeft.createSpan("gs-section-title").setText(title);
 
     const headerRight = header.createDiv("gs-section-right");
@@ -1030,18 +994,26 @@ export class SourceControlView extends ItemView {
         "click",
         asVoid(async (e) => {
           e.stopPropagation();
-          await this.gitAction("Discard all", () => this.git.discardAll());
+          await this.discardEntries("Discard all", files);
         }),
       );
     }
 
     const treeEl = section.createDiv("gs-sc-tree");
-    let collapsed = false;
+    // Kept on the view, not in the closure: every status change rebuilds the
+    // sections, and a section the user folded away has to stay folded.
+    const applyCollapsed = (): void => {
+      const collapsed = this.collapsedSections.has(group);
+      treeEl.toggleClass("gs-hidden", collapsed);
+      chevron.empty();
+      setIcon(chevron, collapsed ? "chevron-right" : "chevron-down");
+    };
+    applyCollapsed();
 
     header.addEventListener("click", () => {
-      collapsed = !collapsed;
-      treeEl.style.display = collapsed ? "none" : "";
-      setIcon(chevron, collapsed ? "chevron-right" : "chevron-down");
+      if (this.collapsedSections.has(group)) this.collapsedSections.delete(group);
+      else this.collapsedSections.add(group);
+      applyCollapsed();
     });
 
     if (this.fileListMode === "list") {
@@ -1088,6 +1060,73 @@ export class SourceControlView extends ItemView {
     } finally {
       await this.store.refresh();
     }
+  }
+
+  /**
+   * Asks before throwing work away. Every discard goes through here — one
+   * file, a folder, the whole section — because none of them can be undone
+   * from inside git, and a stray click on the undo icon next to "stage" is
+   * easy to make.
+   */
+  private async confirmDiscard(
+    tracked: readonly FileStatus[],
+    created: readonly FileStatus[] = [],
+  ): Promise<boolean> {
+    if (tracked.length + created.length === 0) return false;
+    const name = (f: FileStatus): string => f.path.slice(f.path.lastIndexOf("/") + 1);
+    const files = (n: number, what: string): string => `${n} ${what}${n === 1 ? "" : "s"}`;
+
+    let title = "Discard changes";
+    let action = "Discard";
+    let message: string;
+    if (created.length === 0) {
+      message =
+        tracked.length === 1
+          ? `Discard changes in "${name(tracked[0])}"? This cannot be undone.`
+          : `Discard changes in ${files(tracked.length, "file")}? This cannot be undone.`;
+    } else if (tracked.length === 0) {
+      title = created.length === 1 ? "Delete new file" : "Delete new files";
+      action = "Delete";
+      message =
+        created.length === 1
+          ? `Delete new file "${name(created[0])}"? It goes to the trash.`
+          : `Delete ${files(created.length, "new file")}? They go to the trash.`;
+    } else {
+      message =
+        `Discard changes in ${files(tracked.length, "file")} and delete ` +
+        `${files(created.length, "new file")}? Changes cannot be undone; ` +
+        "new files go to the trash.";
+    }
+
+    const choice = await confirmChoice(this.app, title, message, [
+      { label: action, value: "discard", cta: true },
+      { label: "Cancel", value: "cancel" },
+    ]);
+    return choice === "discard";
+  }
+
+  /**
+   * Discards a set of entries from the Changes section, after asking.
+   *
+   * Tracked files go back to what the index holds. Files git does not track
+   * have nothing to go back to — discarding one means deleting it, which goes
+   * through Obsidian's trash rather than `git clean`, so it follows the user's
+   * "Deleted files" setting and can be recovered from there. Nested
+   * repositories are never touched: deleting one would take its history too.
+   */
+  private async discardEntries(label: string, entries: readonly FileStatus[]): Promise<void> {
+    const created = entries.filter((f) => f.workingStatus === "?" && !f.embeddedRepo);
+    const tracked = entries.filter((f) => f.workingStatus !== "?");
+    if (!(await this.confirmDiscard(tracked, created))) return;
+    await this.gitAction(label, async () => {
+      if (tracked.length > 0) await this.git.discard(tracked);
+      if (created.length > 0) {
+        await trashNewFiles(
+          this.app,
+          created.map((f) => f.path),
+        );
+      }
+    });
   }
 
   /** Opens one section's half of an entry in the diff view. */
@@ -1148,7 +1187,7 @@ export class SourceControlView extends ItemView {
               "click",
               asVoid(async (e) => {
                 e.stopPropagation();
-                await this.gitAction("Discard", () => this.git.discard(collectItems(node)));
+                await this.discardEntries("Discard", collectItems(node));
               }),
             );
           }
@@ -1245,15 +1284,18 @@ export class SourceControlView extends ItemView {
       this.addOpenFileButton(actions, file);
     }
 
-    if (group === "changed" && file.workingStatus !== "?") {
+    // New files too: discarding one deletes it. Only a nested repository has
+    // no discard, since deleting it would delete its whole history.
+    if (group === "changed" && !file.embeddedRepo) {
+      const created = file.workingStatus === "?";
       const discardBtn = actions.createEl("button", { cls: "gs-action-btn" });
       setIcon(discardBtn, "undo");
-      discardBtn.setAttribute("aria-label", "Discard changes");
+      discardBtn.setAttribute("aria-label", created ? "Delete new file" : "Discard changes");
       discardBtn.addEventListener(
         "click",
         asVoid(async (e) => {
           e.stopPropagation();
-          await this.gitAction("Discard", () => this.git.discard([file]));
+          await this.discardEntries(created ? "Delete" : "Discard", [file]);
         }),
       );
     }
@@ -1427,6 +1469,14 @@ export class SourceControlView extends ItemView {
       void this.plugin.openDiff(path, hash);
     });
 
+    const atCommitBtn = actions.createEl("button", { cls: "gs-action-btn" });
+    setIcon(atCommitBtn, "history");
+    atCommitBtn.setAttribute("aria-label", "Open file at this commit (read-only)");
+    atCommitBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      void this.plugin.openFileAtCommit(path, hash);
+    });
+
     const restoreBtn = actions.createEl("button", { cls: "gs-action-btn" });
     setIcon(restoreBtn, "undo");
     restoreBtn.setAttribute("aria-label", "Restore this file to this commit");
@@ -1441,12 +1491,7 @@ export class SourceControlView extends ItemView {
       const staged = group === "staged";
       const raw = await this.git.diff(pathsFor(file, staged ? "index" : "worktree"), staged);
       if (!raw) return;
-      let adds = 0,
-        dels = 0;
-      for (const line of raw.split("\n")) {
-        if (line.startsWith("+") && !line.startsWith("+++")) adds++;
-        if (line.startsWith("-") && !line.startsWith("---")) dels++;
-      }
+      const { additions: adds, deletions: dels } = countDiffLines(raw);
       if (adds > 0) el.createSpan("gs-stat-add").setText(`+${adds}`);
       if (dels > 0) el.createSpan("gs-stat-del").setText(` -${dels}`);
     } catch {
@@ -1524,7 +1569,12 @@ export class SourceControlView extends ItemView {
 
   private async renderCommitChangesPanel(): Promise<void> {
     if (!this.graphSubChangesPanel || !this.selectedCommitForChanges) return;
+    // Clicking through commits quickly starts several of these at once, and
+    // they finish in any order. Only the latest may install its file list.
+    const generation = ++this.changesPanelGeneration;
+    const isStale = (): boolean => generation !== this.changesPanelGeneration;
     this.graphSubChangesPanel.empty();
+    this.changesTabFiles = null;
 
     const commit = this.selectedCommitForChanges;
 
@@ -1547,13 +1597,14 @@ export class SourceControlView extends ItemView {
     const metaEl = headerInfo.createDiv("gs-sg-changes-meta");
     metaEl.setText(`${commit.shortHash} · ${commit.author} · ${formatRelativeDate(commit.date)}`);
 
-    const actionsEl = this.graphSubChangesPanel.createDiv("gs-sg-changes-actions");
-    const copyBtn = actionsEl.createEl("button", { cls: "gs-sg-detail-btn", text: "Copy SHA" });
+    // Small icon buttons on the right of the header, not a row of labels.
+    const actionsEl = header.createDiv("gs-sg-changes-actions");
+    const copyBtn = this.commitIconButton(actionsEl, "copy", "Copy SHA");
     copyBtn.addEventListener("click", () => {
       void navigator.clipboard.writeText(commit.hash);
       new Notice("SHA copied");
     });
-    const viewBtn = actionsEl.createEl("button", { cls: "gs-sg-detail-btn", text: "View changes" });
+    const viewBtn = this.commitIconButton(actionsEl, "file-diff", "View changes");
     viewBtn.addEventListener(
       "click",
       asVoid(async () => {
@@ -1573,6 +1624,7 @@ export class SourceControlView extends ItemView {
 
     try {
       const all = await this.git.showCommitFiles(commit.hash);
+      if (isStale()) return;
       filesContainer.empty();
 
       if (all.length === 0) {
@@ -1614,6 +1666,7 @@ export class SourceControlView extends ItemView {
       list.render();
       this.changesTabFiles = list;
     } catch {
+      if (isStale()) return;
       filesContainer.empty();
       filesContainer.createDiv("gs-sg-changes-empty").setText("Could not load changes");
     }
@@ -1655,7 +1708,7 @@ export class SourceControlView extends ItemView {
 
     fileRow.addEventListener("contextmenu", (e) => {
       e.preventDefault();
-      // Same three actions as the row buttons, in the same order and with the
+      // Same actions as the row buttons, in the same order and with the
       // same icons, for anyone who reaches for the right button first.
       const m = new Menu();
       m.addItem((i) =>
@@ -1669,6 +1722,12 @@ export class SourceControlView extends ItemView {
           .setTitle("View changes in this commit")
           .setIcon("file-diff")
           .onClick(() => this.plugin.openDiff(file.path, hash)),
+      );
+      m.addItem((i) =>
+        i
+          .setTitle("Open file at this commit")
+          .setIcon("history")
+          .onClick(() => this.plugin.openFileAtCommit(file.path, hash)),
       );
       m.addItem((i) =>
         i
@@ -1734,6 +1793,9 @@ export class SourceControlView extends ItemView {
 
   private renderSidebarGraphList(): void {
     if (!this.graphListEl) return;
+    // The rows are about to go without a mouseleave: a pending or shown
+    // tooltip would otherwise stay on screen for a row that no longer exists.
+    this.cancelCommitTooltip();
     this.graphListEl.empty();
 
     this.syncSidebarWorkingRow();
@@ -1792,15 +1854,12 @@ export class SourceControlView extends ItemView {
 
       row.addEventListener("mouseenter", () => {
         if (this.tooltipTimeout) window.clearTimeout(this.tooltipTimeout);
-        this.tooltipTimeout = window.setTimeout(() => this.showCommitTooltip(commit, row), 400);
-      });
-      row.addEventListener("mouseleave", () => {
-        if (this.tooltipTimeout) {
-          window.clearTimeout(this.tooltipTimeout);
+        this.tooltipTimeout = window.setTimeout(() => {
           this.tooltipTimeout = null;
-        }
-        this.hideCommitTooltip();
+          if (row.isConnected) this.showCommitTooltip(commit, row);
+        }, 400);
       });
+      row.addEventListener("mouseleave", () => this.cancelCommitTooltip());
 
       row.addEventListener("click", () => {
         this.hideCommitTooltip();
@@ -1890,6 +1949,14 @@ export class SourceControlView extends ItemView {
     this.insertCommitDetail(commit, clickedRow);
   }
 
+  /** A small icon button with its label as tooltip, for a commit's actions. */
+  private commitIconButton(parent: HTMLElement, icon: string, label: string): HTMLButtonElement {
+    const btn = parent.createEl("button", { cls: "gs-action-btn gs-commit-icon-btn" });
+    setIcon(btn, icon);
+    btn.setAttribute("aria-label", label);
+    return btn;
+  }
+
   private insertCommitDetail(commit: CommitInfo, afterRow: HTMLElement): void {
     const detail = createDiv("gs-sg-detail");
     detail.createDiv("gs-sg-detail-msg").setText(commit.message);
@@ -1903,19 +1970,13 @@ export class SourceControlView extends ItemView {
     detailMeta.createSpan("gs-sg-detail-sha").setText(commit.hash);
 
     const detailActions = detail.createDiv("gs-sg-detail-actions");
-    const copyBtn = detailActions.createEl("button", {
-      cls: "gs-sg-detail-btn",
-      text: "Copy SHA",
-    });
+    const copyBtn = this.commitIconButton(detailActions, "copy", "Copy SHA");
     copyBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       void navigator.clipboard.writeText(commit.hash);
       new Notice("SHA copied");
     });
-    const viewBtn = detailActions.createEl("button", {
-      cls: "gs-sg-detail-btn",
-      text: "View changes",
-    });
+    const viewBtn = this.commitIconButton(detailActions, "file-diff", "View changes");
     viewBtn.addEventListener(
       "click",
       asVoid(async (e) => {
@@ -2113,17 +2174,19 @@ export class SourceControlView extends ItemView {
       body.appendChild(this.el("div", "gs-sg-tip-msg-body", commit.body));
     }
 
-    document.body.appendChild(tip);
+    // Into the window the row is in: in a popout, the main window's body is
+    // somewhere else entirely.
+    anchor.doc.body.appendChild(tip);
     this.tooltipEl = tip;
 
-    window.requestAnimationFrame(() => {
+    const win = anchor.win;
+    win.requestAnimationFrame(() => {
       const rect = anchor.getBoundingClientRect();
       const tipRect = tip.getBoundingClientRect();
       let top = rect.top - tipRect.height - 6;
       if (top < 8) top = rect.bottom + 6;
       let left = rect.left + 20;
-      if (left + tipRect.width > window.innerWidth - 8)
-        left = window.innerWidth - tipRect.width - 8;
+      if (left + tipRect.width > win.innerWidth - 8) left = win.innerWidth - tipRect.width - 8;
       tip.style.top = top + "px";
       tip.style.left = left + "px";
       tip.addClass("gs-tooltip-visible");
@@ -2159,9 +2222,18 @@ export class SourceControlView extends ItemView {
     }
   }
 
+  /** Drops the tooltip that is shown and the one that is about to be. */
+  private cancelCommitTooltip(): void {
+    if (this.tooltipTimeout) {
+      window.clearTimeout(this.tooltipTimeout);
+      this.tooltipTimeout = null;
+    }
+    this.hideCommitTooltip();
+  }
+
   async onClose(): Promise<void> {
     if (this.focusHandler) window.removeEventListener("focus", this.focusHandler);
     if (this.progressHideTimer) window.clearTimeout(this.progressHideTimer);
-    this.hideCommitTooltip();
+    this.cancelCommitTooltip();
   }
 }

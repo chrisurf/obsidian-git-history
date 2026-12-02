@@ -3,8 +3,8 @@ import { TERMINAL_VIEW_TYPE } from "../types";
 import type { TerminalSessionManager } from "../terminal/session-manager";
 import type GitHistoryPlugin from "../main";
 import { promptText } from "../utils/prompt";
-import { SessionAppearanceModal } from "../components/session-appearance-modal";
-import { colorClass } from "../terminal/session-appearance";
+import { SessionAppearanceModal, registeredIcons } from "../components/session-appearance-modal";
+import { colorClass, colorProps, resolveIcon } from "../terminal/session-appearance";
 import { TerminalSearchBar } from "../components/terminal-search-bar";
 import { asVoid } from "../utils/async";
 
@@ -75,6 +75,9 @@ export class TerminalView extends ItemView {
     this.addAction("menu", "Session menu", (e) => this.showMenu(e));
 
     this.registerEvent(this.sessions.on("sessions-changed", () => this.render()));
+    // Switching between light and dark, or to another theme, changes the
+    // colours the terminals were created with.
+    this.registerEvent(this.app.workspace.on("css-change", () => this.sessions.applyTheme()));
 
     // A session outlives the view it was started in, so a reopened terminal
     // picks up whatever is still running rather than starting over.
@@ -156,6 +159,9 @@ export class TerminalView extends ItemView {
     // terminal to say what is already obvious.
     strip.toggleClass("gs-hidden", this.sessions.size < 2);
 
+    // Any icon Obsidian has can mark a session, so one a later release dropped
+    // falls back to the default instead of leaving an empty box.
+    const known = registeredIcons();
     this.sessions.entries.forEach((entry, index) => {
       const tab = strip.createDiv("gs-terminal-tab");
       tab.toggleClass("gs-terminal-tab-active", entry.id === activeId);
@@ -165,9 +171,10 @@ export class TerminalView extends ItemView {
 
       const tint = colorClass(entry.color);
       if (tint) tab.addClass(tint);
+      tab.setCssProps(colorProps(entry.color));
 
       const icon = tab.createSpan("gs-terminal-tab-icon");
-      setIcon(icon, entry.icon);
+      setIcon(icon, resolveIcon(entry.icon, known));
 
       // No close affordance on the icon itself: it sits under the pointer on
       // the way to switching sessions, and a misclick ends a running shell.

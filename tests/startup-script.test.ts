@@ -32,9 +32,9 @@ describe("no script", () => {
    * or the setting quietly changes what kind of shell you get.
    */
   it("asks for the same shell the backends used to build", () => {
-    expect(shellCommand("/bin/zsh", "mac", true, NO_INJECTION).args).toEqual(["-il"]);
-    expect(shellCommand("/bin/zsh", "mac", false, NO_INJECTION).args).toEqual(["-i"]);
-    expect(shellCommand("powershell.exe", "win", false, NO_INJECTION).args).toEqual([]);
+    expect(shellCommand("/bin/zsh", true, NO_INJECTION).args).toEqual(["-il"]);
+    expect(shellCommand("/bin/zsh", false, NO_INJECTION).args).toEqual(["-i"]);
+    expect(shellCommand("powershell.exe", false, NO_INJECTION).args).toEqual([]);
   });
 });
 
@@ -78,12 +78,15 @@ describe("zsh", () => {
     expect(zshenv).toContain('[ -n "$GIT_HISTORY_LOADED" ] && return 0');
   });
 
-  it("puts ZDOTDIR back before handing the session over", () => {
-    expect(file(injection, ".zshenv")).toContain("ZDOTDIR=$GIT_HISTORY_ZDOTDIR");
+  it("puts ZDOTDIR back before handing the session over, but only its own", () => {
+    const zshenv = file(injection, ".zshenv");
+    expect(zshenv).toContain("ZDOTDIR=$GIT_HISTORY_ZDOTDIR");
+    expect(zshenv).toContain(`if [ "$ZDOTDIR" = '${DIR}' ]; then`);
+    expect(zshenv).toContain("unset ZDOTDIR");
   });
 
   it("keeps the login shell it always started", () => {
-    expect(shellCommand("/bin/zsh", "mac", true, injection).args).toEqual(["-il"]);
+    expect(shellCommand("/bin/zsh", true, injection).args).toEqual(["-il"]);
   });
 });
 
@@ -104,7 +107,7 @@ describe("bash", () => {
    */
   it("gives up the login flag and reads the login files itself", () => {
     expect(injection.login).toBe(false);
-    expect(shellCommand("/bin/bash", "mac", true, injection).args).toEqual([
+    expect(shellCommand("/bin/bash", true, injection).args).toEqual([
       "--rcfile",
       `${DIR}/bashrc`,
       "-i",
@@ -119,6 +122,23 @@ describe("bash", () => {
 });
 
 /**
+ * Whether a shell gets -i depends on the shell, not on the platform: Git Bash
+ * on Windows runs on pipes, and without -i it is not interactive and ignores
+ * --rcfile. Only cmd.exe and PowerShell have no such flag.
+ */
+describe("the interactive flag on Windows", () => {
+  it("is given to Git Bash, and to nothing that has no -i", () => {
+    const bash = "C:\\Program Files\\Git\\bin\\bash.exe";
+    expect(shellCommand(bash, false, inject(bash))).toEqual({
+      file: bash,
+      args: ["--rcfile", `${DIR}/bashrc`, "-i"],
+    });
+    expect(shellCommand("C:\\Windows\\System32\\cmd.exe", false, NO_INJECTION).args).toEqual([]);
+    expect(shellCommand("pwsh.exe", false, NO_INJECTION).args).toEqual([]);
+  });
+});
+
+/**
  * bash reads a long option only while it has seen no single-character one, so
  * `-i --rcfile x` starts a shell that ignores the file — an injection that
  * fails by doing nothing at all, which is the failure this whole file is
@@ -127,9 +147,9 @@ describe("bash", () => {
 describe("the order the flags go in", () => {
   it("puts the injection before the interactive flag", () => {
     const bash = inject("/bin/bash");
-    expect(shellCommand("/bin/bash", "mac", true, bash).args[0]).toBe("--rcfile");
+    expect(shellCommand("/bin/bash", true, bash).args[0]).toBe("--rcfile");
     const fish = inject("/usr/bin/fish");
-    expect(shellCommand("/usr/bin/fish", "mac", true, fish).args).toEqual([
+    expect(shellCommand("/usr/bin/fish", true, fish).args).toEqual([
       "-C",
       `source '${DIR}/startup.fish'`,
       "-il",
@@ -150,9 +170,32 @@ describe("fish", () => {
 describe("a plain posix shell", () => {
   const injection = inject("/bin/dash", SCRIPT, { ENV: "/home/me/.shrc" });
 
+  /**
+   * ENV is expanded before the shell reads it, so it names a variable rather
+   * than holding the path: a `$` in TMPDIR would otherwise be expanded away.
+   */
   it("goes in through $ENV, and keeps the one that was already there", () => {
-    expect(injection.env).toEqual({ ENV: `${DIR}/shrc`, GIT_HISTORY_ENV: "/home/me/.shrc" });
-    expect(file(injection, "shrc")).toContain('. "$GIT_HISTORY_ENV"');
+    expect(injection.env).toEqual({
+      ENV: "${GIT_HISTORY_SHRC}",
+      GIT_HISTORY_SHRC: `${DIR}/shrc`,
+      GIT_HISTORY_ENV: "/home/me/.shrc",
+    });
+    expect(file(injection, "shrc")).toContain("ENV=$GIT_HISTORY_ENV");
+    expect(file(injection, "shrc")).toContain('. "$ENV"');
+  });
+
+  /**
+   * A login shell reads .profile before $ENV, and a .profile that sets ENV
+   * would replace the injection. Without -l, the rc file reads the login files
+   * itself, before the user's ENV and the script.
+   */
+  it("gives up the login flag and reads the login files itself", () => {
+    expect(injection.login).toBe(false);
+    expect(shellCommand("/bin/dash", true, injection).args).toEqual(["-i"]);
+    const rc = file(injection, "shrc");
+    expect(rc.indexOf("/etc/profile")).toBeLessThan(rc.indexOf('"$HOME/.profile"'));
+    expect(rc.indexOf('"$HOME/.profile"')).toBeLessThan(rc.indexOf('. "$ENV"'));
+    expect(rc.trimEnd().endsWith(`. '${DIR}/startup.sh'`)).toBe(true);
   });
 });
 
@@ -168,7 +211,31 @@ describe("a shell with no way in", () => {
 
   it("speaks PowerShell to PowerShell and cmd to cmd.exe", () => {
     expect(inject("C:\\pwsh.exe").stdin).toBe(`. '${DIR}/startup.ps1'\n`);
-    expect(inject("C:\\Windows\\system32\\cmd.exe").stdin).toBe(`call "${DIR}/startup.cmd"\n`);
+    expect(inject("C:\\Windows\\system32\\cmd.exe").stdin).toBe('"%GIT_HISTORY_STARTUP%"\n');
+  });
+});
+
+/**
+ * cmd expands `%` in anything typed at its prompt and has no escape for it
+ * there, so the path reaches it through a variable, whose value is expanded
+ * once and left alone. And it reads a batch file in the console code page, so
+ * the UTF-8 file switches to UTF-8 before anything else.
+ */
+describe("cmd.exe", () => {
+  const dir = "C:\\Users\\me\\AppData\\Local\\Temp/obsidian-git-history-100%x";
+  const cmd = injectionFor({ shell: "cmd.exe", script: "set A=ü\necho %A%", dir, env: {} });
+
+  it("hands the path over in a variable, with Windows separators", () => {
+    expect(cmd.env).toEqual({
+      GIT_HISTORY_STARTUP:
+        "C:\\Users\\me\\AppData\\Local\\Temp\\obsidian-git-history-100%x\\startup.cmd",
+    });
+    expect(cmd.stdin).not.toContain("100%x");
+    expect(cmd.stdin).not.toContain("call");
+  });
+
+  it("writes the script with a UTF-8 code page and CRLF line ends", () => {
+    expect(file(cmd, "startup.cmd")).toBe("@chcp 65001 >nul\r\nset A=ü\r\necho %A%\r\n");
   });
 });
 

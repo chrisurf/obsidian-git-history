@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect, beforeEach, afterAll } from "vitest";
 import { execFileSync } from "child_process";
-import { mkdtempSync, readFileSync, rmSync } from "fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { GitService } from "../src/git/git-service";
@@ -107,6 +107,18 @@ describe("reading the identity out of a real repository", () => {
       env: { ...process.env, GIT_CONFIG_GLOBAL: globalConfig, GIT_CONFIG_NOSYSTEM: "1" },
     }).trim();
     expect(effective).toBe((await git.identity()).name.value);
+  });
+
+  // Only a git that does not know --show-scope should cost the scope for the
+  // session. A config file that is broken for a moment is not that.
+  it("still names the scope after a failure that was not about the option", async () => {
+    setGlobal("user.name", "Ada Lovelace");
+    const good = readFileSync(globalConfig, "utf8");
+    writeFileSync(globalConfig, "[user\n");
+    await expect(git.identity()).rejects.toThrow();
+
+    writeFileSync(globalConfig, good);
+    expect((await git.identity()).name.scope).toBe("global");
   });
 });
 

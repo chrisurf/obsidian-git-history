@@ -42,6 +42,22 @@ export class TerminalFind {
       : this.addon.findPrevious(term, search);
   }
 
+  /**
+   * Paints the current search again, for a background that changed under it.
+   * Incremental, so the match the user is on stays the current one instead
+   * of the search stepping to the next.
+   */
+  repaint(): void {
+    if (!this.last) return;
+    this.addon.clearDecorations();
+    this.addon.findNext(this.last.term, {
+      caseSensitive: this.last.options.caseSensitive,
+      regex: this.last.options.regex,
+      incremental: true,
+      decorations: searchColors(this.background()),
+    });
+  }
+
   /** Drops the highlighting, for a search bar that is being closed. */
   clear(): void {
     this.last = null;

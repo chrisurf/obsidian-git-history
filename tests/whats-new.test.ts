@@ -27,7 +27,11 @@ describe("shouldShowWhatsNew", () => {
 });
 
 describe("what's new content", () => {
-  it("leads with auto-pull and the terminal, the newest features", () => {
+  it("leads with the branch switcher and old versions of a note, the newest features", () => {
+    expect(WHATS_NEW.split("\n")[0]).toContain("Switch branches");
+    expect(WHATS_NEW.indexOf("Open file at this commit")).toBeLessThan(
+      WHATS_NEW.indexOf("Auto-pull"),
+    );
     expect(WHATS_NEW.indexOf("Auto-pull")).toBeLessThan(WHATS_NEW.indexOf("Open terminal"));
     expect(WHATS_NEW.indexOf("Open terminal")).toBeLessThan(
       WHATS_NEW.indexOf("Initialize repository"),

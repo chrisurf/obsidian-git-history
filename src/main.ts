@@ -4,6 +4,7 @@ import {
   GRAPH_VIEW_TYPE,
   DIFF_VIEW_TYPE,
   TERMINAL_VIEW_TYPE,
+  SNAPSHOT_VIEW_TYPE,
   GitHistorySettings,
   DEFAULT_SETTINGS,
   CommitInfo,
@@ -15,16 +16,26 @@ import { SourceControlView } from "./views/source-control-view";
 import { GraphView } from "./views/graph-view";
 import { DiffView } from "./views/diff-view";
 import { TerminalView } from "./views/terminal-view";
+import { SnapshotView } from "./views/snapshot-view";
 import { TerminalSessionManager } from "./terminal/session-manager";
 import { StatusBarController } from "./components/status-bar";
 import { WhatsNewModal } from "./components/whats-new-modal";
 import { TerminalSetupModal } from "./components/terminal-setup-modal";
 import { GitIdentityModal } from "./components/git-identity-modal";
+import { BranchSwitcherModal } from "./components/branch-switcher";
+import {
+  buildBranchEntries,
+  branchNameProblem,
+  explainSwitchError,
+  suggestBranchName,
+} from "./utils/branch-list";
+import { promptText } from "./utils/prompt";
 import type { IdentityPromptReason } from "./components/git-identity-modal";
 import { isComplete, isMissingIdentityError } from "./git/git-identity";
 import { GitHistorySettingTab } from "./settings";
 import { asVoid } from "./utils/async";
 import { canAutoPull } from "./store/auto-pull";
+import { AutoFetchTimer } from "./store/auto-fetch";
 import { ExecEnvironment } from "./utils/exec-env";
 import { resolveTemplate } from "./utils/template";
 import { shouldShowWhatsNew } from "./utils/whats-new";
@@ -39,7 +50,10 @@ export default class GitHistoryPlugin extends Plugin {
   store!: RepoStore;
   terminals!: TerminalSessionManager;
   private statusBar: StatusBarController | null = null;
-  private refreshTimer: number | null = null;
+  private autoFetch = new AutoFetchTimer(() => this.autoFetchTick());
+  /** Set once the vault is a repository, so a settings change may start auto-fetch. */
+  private autoFetchArmed = false;
+  private refreshTriggersRegistered = false;
   /** Last auto-pull failure shown, so a persistent one is not repeated every tick. */
   private lastAutoPullError: string | null = null;
   private debounceTimer: number | null = null;
@@ -70,6 +84,7 @@ export default class GitHistoryPlugin extends Plugin {
     this.registerView(GRAPH_VIEW_TYPE, (leaf) => new GraphView(leaf, this));
     this.registerView(DIFF_VIEW_TYPE, (leaf) => new DiffView(leaf, this));
     this.registerView(TERMINAL_VIEW_TYPE, (leaf) => new TerminalView(leaf, this));
+    this.registerView(SNAPSHOT_VIEW_TYPE, (leaf) => new SnapshotView(leaf, this));
 
     // The standalone history panel was replaced by the Graph tab. A workspace
     // saved by an older version still restores its leaf, which would now open
@@ -224,6 +239,12 @@ export default class GitHistoryPlugin extends Plugin {
       id: "open-source-control",
       name: "Open source control",
       callback: () => this.openSourceControlView(),
+    });
+
+    this.addCommand({
+      id: "switch-branch",
+      name: "Switch branch…",
+      callback: () => void this.openBranchSwitcher(),
     });
 
     this.addCommand({
@@ -407,6 +428,72 @@ export default class GitHistoryPlugin extends Plugin {
     void this.ensureIdentity();
   }
 
+  /**
+   * Opens the branch quick pick: switch to a local or remote branch, or
+   * create a new one, from wherever you are — the status bar's branch name
+   * and the "Switch branch" command both land here.
+   */
+  async openBranchSwitcher(mode: "switch" | "base" = "switch"): Promise<void> {
+    if (!this.store.branch) {
+      new Notice("Not a Git repository");
+      return;
+    }
+    const [, recent] = await Promise.all([this.store.refreshBranches(), this.git.recentBranches()]);
+    const entries = buildBranchEntries(this.store.branches, recent, {
+      allRemotes: mode === "base",
+    });
+    new BranchSwitcherModal(
+      this.app,
+      entries,
+      {
+        switchTo: async (branch) => {
+          await this.runBranchChange(`Switching to ${branch.name}`, async () => {
+            if (branch.remote) return this.git.checkoutRemoteBranch(branch.name, branch.remote);
+            await this.git.switchBranch(branch.name);
+            return branch.name;
+          });
+        },
+        create: async (name, from) => {
+          await this.runBranchChange(`Creating ${name}`, async () => {
+            await this.git.createBranch(name, from);
+            return name;
+          });
+        },
+        promptAndCreate: async (from) => {
+          const label = from ? `New branch from ${from}` : "New branch name";
+          let input = await promptText(this.app, label, "feature/my-change");
+          while (input !== null) {
+            const name = suggestBranchName(input);
+            const problem = branchNameProblem(name);
+            if (!problem) {
+              await this.runBranchChange(`Creating ${name}`, async () => {
+                await this.git.createBranch(name, from);
+                return name;
+              });
+              return;
+            }
+            new Notice(`“${name}”: ${problem}`);
+            input = await promptText(this.app, label, name);
+          }
+        },
+        pickBase: () => void this.openBranchSwitcher("base"),
+      },
+      mode,
+    ).open();
+  }
+
+  /** Runs a switch or create, refreshes everything, and says where you are now. */
+  private async runBranchChange(label: string, fn: () => Promise<string>): Promise<void> {
+    try {
+      const name = await this.store.runTask(label, fn);
+      await this.store.refresh();
+      await this.store.refreshBranches();
+      new Notice(`Switched to ${name}`);
+    } catch (e: unknown) {
+      new Notice(explainSwitchError(e instanceof Error ? e.message : String(e)), 8000);
+    }
+  }
+
   async openSourceControlView(): Promise<void> {
     const existing = this.app.workspace.getLeavesOfType(SOURCE_CONTROL_VIEW_TYPE);
     if (existing.length > 0) {
@@ -456,6 +543,16 @@ export default class GitHistoryPlugin extends Plugin {
     await this.openGraphView();
     const leaf = this.app.workspace.getLeavesOfType(GRAPH_VIEW_TYPE)[0];
     if (leaf) (leaf.view as GraphView).setPathFilter(path);
+  }
+
+  /**
+   * Opens `path` as it was at `ref`, read-only, in a new tab — reading an
+   * old version without restoring it over the note.
+   */
+  async openFileAtCommit(path: string, ref: string): Promise<void> {
+    const leaf = this.app.workspace.getLeaf("tab");
+    await leaf.setViewState({ type: SNAPSHOT_VIEW_TYPE, active: true, state: { path, ref } });
+    void this.app.workspace.revealLeaf(leaf);
   }
 
   /** `renamedFrom` is the old path of a rename that is not committed yet. */
@@ -540,22 +637,33 @@ export default class GitHistoryPlugin extends Plugin {
     if (hadPanel) await view?.newSession();
   }
 
-  private setupAutoRefresh(): void {
-    if (this.settings.autoFetchEnabled && this.settings.autoFetchInterval > 0) {
-      this.refreshTimer = window.setInterval(
-        asVoid(async () => {
-          try {
-            await this.store.runTask("Auto-fetching", () => this.git.fetch());
-            await this.store.refresh();
-          } catch {
-            // silent fail for auto-fetch
-            return;
-          }
-          await this.autoPull();
-        }),
-        this.settings.autoFetchInterval * 1000,
-      );
+  /**
+   * Starts auto-fetch for the current settings, replacing whatever ran before.
+   *
+   * Called on load, after a repository was created, and whenever the
+   * auto-fetch settings change — those used to take effect only after a
+   * restart. Only once the vault is known to be a repository: before that a
+   * fetch has nothing to fetch into.
+   */
+  setupAutoRefresh(): void {
+    this.autoFetchArmed = true;
+    this.autoFetch.start(this.settings.autoFetchEnabled, this.settings.autoFetchInterval);
+  }
+
+  /** Applies changed auto-fetch settings, if auto-fetch applies at all yet. */
+  autoFetchSettingsChanged(): void {
+    if (this.autoFetchArmed) this.setupAutoRefresh();
+  }
+
+  private async autoFetchTick(): Promise<void> {
+    try {
+      await this.store.runTask("Auto-fetching", () => this.git.fetch());
+      await this.store.refresh();
+    } catch {
+      // silent fail for auto-fetch
+      return;
     }
+    await this.autoPull();
   }
 
   /**
@@ -610,6 +718,11 @@ export default class GitHistoryPlugin extends Plugin {
    * button — and the plugin no longer reaches into the filesystem at all.
    */
   private registerRefreshTriggers(): void {
+    // Once only: "Initialize Git repository" on a vault that already was one
+    // comes through here again, and every second registration doubled the
+    // refreshes each edit set off.
+    if (this.refreshTriggersRegistered) return;
+    this.refreshTriggersRegistered = true;
     this.registerEvent(this.app.vault.on("modify", () => this.debouncedRefresh()));
     this.registerEvent(this.app.vault.on("create", () => this.debouncedRefresh()));
     this.registerEvent(this.app.vault.on("delete", () => this.debouncedRefresh()));
@@ -656,7 +769,7 @@ export default class GitHistoryPlugin extends Plugin {
   }
 
   onunload(): void {
-    if (this.refreshTimer) window.clearInterval(this.refreshTimer);
+    this.autoFetch.stop();
     if (this.debounceTimer) window.clearTimeout(this.debounceTimer);
     this.statusBar?.destroy();
     // The only place that ends a shell without the user asking: once the plugin

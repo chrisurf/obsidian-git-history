@@ -20,6 +20,8 @@ export interface RepoSnapshot {
   hasCommits: boolean;
   /** Unresolved merge conflicts block a commit until they are settled. */
   merging: boolean;
+  /** HEAD is not on a branch, so there is no branch to publish. */
+  detached?: boolean;
 }
 
 export interface CommitButtonState {
@@ -57,6 +59,16 @@ export function commitButtonState(repo: RepoSnapshot): CommitButtonState {
       icon: "upload",
       enabled: true,
       tooltip: `Push ${count(repo.ahead, "commit")} to the remote`,
+    };
+  }
+
+  if (repo.detached && !repo.hasUpstream) {
+    return {
+      action: "none",
+      label: "Commit",
+      icon: "check",
+      enabled: false,
+      tooltip: "Not on a branch — check out a branch to push",
     };
   }
 

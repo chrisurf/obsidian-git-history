@@ -238,4 +238,38 @@ describe("SessionList — icon and colour", () => {
     expect(list.setIcon("nope", "bug")).toBe(false);
     expect(list.setColor("nope", "red")).toBe(false);
   });
+
+  it("keeps a custom colour, normalised", () => {
+    const list = new SessionList();
+    const entry = list.add("zsh");
+    expect(list.setColor(entry.id, "#FF8800")).toBe(true);
+    expect(list.entry(entry.id)?.color).toBe("#ff8800");
+    expect(list.setColor(entry.id, "#ff8800")).toBe(false);
+    expect(list.add("bash", "#00AA00").color).toBe("#00aa00");
+  });
+
+  it("drops a custom colour that is not one", () => {
+    const list = new SessionList();
+    const entry = list.add("zsh", "#12");
+    expect(entry.color).toBeUndefined();
+    list.setColor(entry.id, "#ff8800");
+    expect(list.setColor(entry.id, "#zzzzzz")).toBe(true);
+    expect(list.entry(entry.id)?.color).toBeUndefined();
+  });
+
+  /** The palette ids stored before custom colours existed still load. */
+  it("still takes every palette colour by its old id", () => {
+    const list = new SessionList();
+    const entry = list.add("zsh", "purple");
+    expect(entry.color).toBe("purple");
+    expect(list.setColor(entry.id, "cyan")).toBe(true);
+    expect(list.entry(entry.id)?.color).toBe("cyan");
+  });
+
+  it("keeps an icon from the full library, not only from the pool", () => {
+    const list = new SessionList();
+    const entry = list.add("zsh");
+    expect(list.setIcon(entry.id, "rocket")).toBe(true);
+    expect(list.entry(entry.id)?.icon).toBe("rocket");
+  });
 });

@@ -63,12 +63,27 @@ export class GitService {
   private async command(): Promise<{ file: string; env: Record<string, string | undefined> }> {
     const [resolved, env] = await Promise.all([
       this.environment.git(),
-      this.environment.env({ GIT_TERMINAL_PROMPT: "0" }),
+      // GIT_OPTIONAL_LOCKS=0 keeps the read-only commands — status, diff, log,
+      // the ones every refresh runs — from taking the index lock to write back
+      // refreshed stat data. With it they ran into a commit or stage started a
+      // moment later, which then failed on index.lock. Commands that change
+      // the index take their lock regardless; only the optional ones go.
+      this.environment.env({ GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" }),
     ]);
     return { file: resolved.binary?.path ?? "git", env };
   }
 
-  private async exec(args: string[], timeout = 30000, input?: string): Promise<string> {
+  /**
+   * `succeedsWith` lists exit codes that carry output rather than a failure:
+   * `diff --no-index` exits 1 whenever the files differ, which for an
+   * untracked file is always.
+   */
+  private async exec(
+    args: string[],
+    timeout = 30000,
+    input?: string,
+    succeedsWith: readonly number[] = [],
+  ): Promise<string> {
     const { file, env } = await this.command();
     return new Promise((resolve, reject) => {
       const child = execFile(
@@ -79,7 +94,19 @@ export class GitService {
         // to be unquoted before it could be opened, staged or diffed. The
         // commands reading NUL-separated output are unaffected by it either
         // way, so this is safe to set for all of them.
-        ["-c", "core.quotepath=false", ...args],
+        //
+        // The prefixes are pinned for the same reason: parseDiff reads the
+        // paths after `a/` and `b/`, and diff.noprefix or diff.mnemonicPrefix
+        // in someone's config would otherwise change what it has to strip.
+        [
+          "-c",
+          "core.quotepath=false",
+          "-c",
+          "diff.noprefix=false",
+          "-c",
+          "diff.mnemonicPrefix=false",
+          ...args,
+        ],
         {
           cwd: this.repoPath,
           maxBuffer: 50 * 1024 * 1024,
@@ -87,8 +114,8 @@ export class GitService {
           env,
         },
         (error, stdout, stderr) => {
-          if (error) {
-            const msg = stderr?.trim() || error.message;
+          if (error && !(typeof error.code === "number" && succeedsWith.includes(error.code))) {
+            const msg = GitService.failureMessage(stderr) || error.message;
             reject(new GitError(msg, args, typeof error.code === "number" ? error.code : null));
             return;
           }
@@ -104,6 +131,23 @@ export class GitService {
         child.stdin.end();
       }
     });
+  }
+
+  /**
+   * What a failed command has to say, without the progress it printed first.
+   *
+   * A pull writes "From /path/to/remote" and a line per updated ref to stderr
+   * before it gets to the reason it stopped, and the whole of it used to end
+   * up in the notice — which then opened with the one line that explains
+   * nothing. git marks the lines that matter, so those are kept; output with
+   * none of them, such as a hook's, is passed on whole. A push names each
+   * ref it could not update on a " ! [rejected]" line, which is the reason
+   * itself, so those count as marked too.
+   */
+  static failureMessage(stderr: string | undefined): string {
+    const text = stderr?.trim() ?? "";
+    const marked = text.split("\n").filter((l) => /^(fatal|error|hint):|^ ! /.test(l));
+    return marked.length > 0 ? marked.join("\n") : text;
   }
 
   /**
@@ -269,7 +313,10 @@ export class GitService {
   }
 
   async unstageAll(): Promise<void> {
-    await this.enqueue(() => this.exec(["reset", "HEAD"]));
+    // No HEAD argument: in a repository without commits there is no HEAD to
+    // name, and `reset HEAD` failed there. Left out, git resets to the empty
+    // tree in that case, which is exactly what unstaging everything means.
+    await this.enqueue(() => this.exec(["reset", "-q"]));
   }
 
   /** Puts the worktree half of each entry back to what the index holds. */
@@ -311,7 +358,11 @@ export class GitService {
 
   /** Git answers an option it does not know with usage and exit code 129. */
   private static refusedPathspecFile(e: unknown): boolean {
-    return e instanceof GitError && e.exitCode === 129 && e.message.includes("pathspec-from-file");
+    return GitService.refusedOption(e, "pathspec-from-file");
+  }
+
+  private static refusedOption(e: unknown, option: string): boolean {
+    return e instanceof GitError && e.exitCode === 129 && e.message.includes(option);
   }
 
   async discardAll(): Promise<void> {
@@ -321,25 +372,108 @@ export class GitService {
     });
   }
 
-  async commit(message: string, opts?: { amend?: boolean; allowEmpty?: boolean }): Promise<void> {
-    const args = ["commit", "-m", message];
-    if (opts?.amend) args.push("--amend");
+  /**
+   * `amend` with `noEdit` keeps the previous message exactly as it was —
+   * line breaks in the subject included, which reading it back through
+   * `git log` and passing it to `-m` would not.
+   */
+  async commit(
+    message: string,
+    opts?: { amend?: boolean; allowEmpty?: boolean; noEdit?: boolean },
+  ): Promise<void> {
+    const args =
+      opts?.amend && opts.noEdit ? ["commit", "--amend", "--no-edit"] : ["commit", "-m", message];
+    if (opts?.amend && !opts.noEdit) args.push("--amend");
     if (opts?.allowEmpty) args.push("--allow-empty");
     await this.enqueue(() => this.exec(args));
   }
 
+  /**
+   * Pushes the checked-out branch.
+   *
+   * With an upstream it goes to that upstream, whatever `remote` says; only a
+   * branch without one is published, to `remote` or a better guess, and
+   * tracked when `setUpstream` is set. `branch` is accepted for the callers'
+   * sake but the branch pushed is always the current one — the only one the
+   * panel ever names.
+   */
   async push(opts?: {
     remote?: string;
     branch?: string;
     force?: boolean;
     setUpstream?: boolean;
   }): Promise<void> {
-    const args = ["push"];
-    if (opts?.force) args.push("--force-with-lease");
-    if (opts?.setUpstream) args.push("-u");
-    if (opts?.remote) args.push(opts.remote);
-    if (opts?.branch) args.push(opts.branch);
-    await this.enqueue(() => this.exec(args, 60000));
+    await this.enqueue(async () => {
+      const branch = await this.symbolicBranch();
+      if (branch === null) {
+        throw new GitError(
+          "Cannot push from a detached HEAD: there is no branch to push. Check out a branch first.",
+          ["push"],
+        );
+      }
+      const args = ["push"];
+      if (opts?.force) args.push("--force-with-lease");
+
+      // A branch that already tracks one goes where it tracks. The callers ask
+      // for `-u origin <branch>` every time, and taken literally that pushed a
+      // `main` tracking `origin/master` to a new `origin/main` beside it.
+      const upstream = await this.upstreamOf(branch);
+      if (upstream) {
+        args.push(upstream.remote, `HEAD:${upstream.merge}`);
+        await this.exec(args, 60000);
+        return;
+      }
+
+      // Publishing: the branch has no upstream yet.
+      const remote = await this.publishRemote(branch, opts?.remote);
+      if (opts?.setUpstream) args.push("-u");
+      args.push(remote, branch);
+      await this.exec(args, 60000);
+    });
+  }
+
+  /** The checked-out branch, or null on a detached HEAD. */
+  private async symbolicBranch(): Promise<string | null> {
+    try {
+      return (await this.exec(["symbolic-ref", "--short", "-q", "HEAD"])).trim() || null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async configValue(key: string): Promise<string | null> {
+    const out = (await this.execAllowing([1], ["config", "--get", key])).trim();
+    return out === "" ? null : out;
+  }
+
+  /** Where `branch` pushes to when it has an upstream: its remote and merge ref. */
+  private async upstreamOf(branch: string): Promise<{ remote: string; merge: string } | null> {
+    const [remote, merge] = await Promise.all([
+      this.configValue(`branch.${branch}.remote`),
+      this.configValue(`branch.${branch}.merge`),
+    ]);
+    return remote && merge ? { remote, merge } : null;
+  }
+
+  /**
+   * The remote a new branch is published to: one the branch is already
+   * configured for, else the only remote there is, else the one asked for,
+   * else "origin". The callers' "origin" is a guess, and a vault whose single
+   * remote is called something else has no reason to fail on it.
+   */
+  private async publishRemote(branch: string, requested?: string): Promise<string> {
+    const configured = await this.configValue(`branch.${branch}.remote`);
+    if (configured) return configured;
+    const names = (await this.exec(["remote"])).split("\n").filter(Boolean);
+    if (names.length === 0) {
+      throw new GitError(
+        "This repository has no remote to push to. Add one in the plugin settings.",
+        ["push"],
+      );
+    }
+    if (names.length === 1) return names[0];
+    if (requested && names.includes(requested)) return requested;
+    return "origin";
   }
 
   async pull(opts?: {
@@ -350,6 +484,10 @@ export class GitService {
     const args = ["pull"];
     if (opts?.strategy === "rebase") args.push("--rebase");
     else if (opts?.strategy === "ff-only") args.push("--ff-only");
+    // Said explicitly: since git 2.27 a pull with no strategy configured
+    // refuses divergent branches ("You have divergent branches and need to
+    // specify how to reconcile them"), which is exactly when a merge is wanted.
+    else if (opts?.strategy === "merge") args.push("--no-rebase");
     if (opts?.remote) args.push(opts.remote);
     if (opts?.branch) args.push(opts.branch);
     await this.enqueue(() => this.exec(args, 60000));
@@ -373,8 +511,10 @@ export class GitService {
     // %x00 starts each record so commits stay parseable even when %b spans
     // multiple lines. --shortstat appends the diff summary to the same call,
     // which avoids one `git diff-tree` process per rendered row.
+    // --decorate=full gives %D the refs/heads/, refs/remotes/ and refs/tags/
+    // prefixes that parseRefs tells the kinds of ref apart by.
     const format = "%x00" + ["%H", "%h", "%P", "%s", "%b", "%an", "%ae", "%aI", "%D"].join(SEP);
-    const args = ["log", `--format=${format}`, "--parents", "--shortstat"];
+    const args = ["log", `--format=${format}`, "--parents", "--shortstat", "--decorate=full"];
     // Merge commits carry no stat block by default. Requires git >= 2.31, so
     // the first failure disables it for the rest of the session.
     if (this.supportsDiffMerges) args.push("--diff-merges=first-parent");
@@ -442,29 +582,39 @@ export class GitService {
     };
   }
 
+  /**
+   * Reads `%D` as printed with `--decorate=full`, where every ref carries its
+   * namespace. The short form left only a slash to tell branches by, so
+   * `feature/foo` was drawn as a remote branch; and a remote's HEAD is a
+   * pointer to one of its branches, not a branch of its own.
+   */
   private parseRefs(refsStr: string): RefInfo[] {
     if (!refsStr) return [];
-    return refsStr.split(", ").map((r) => {
+    const refs: RefInfo[] = [];
+    for (const r of refsStr.split(", ")) {
       let name = r.trim();
-      let type: RefInfo["type"] = "branch";
       let current = false;
+      if (name === "HEAD") {
+        refs.push({ name, type: "head", current: true });
+        continue;
+      }
       if (name.startsWith("HEAD -> ")) {
         name = name.substring(8);
-        type = "head";
         current = true;
-      } else if (name === "HEAD") {
-        type = "head";
-        current = true;
-        return { name, type, current };
       }
       if (name.startsWith("tag: ")) {
-        name = name.substring(5);
-        type = "tag";
-      } else if (name.includes("/")) {
-        type = "remote";
+        refs.push({ name: name.substring(5).replace(/^refs\/tags\//, ""), type: "tag", current });
+      } else if (name.startsWith("refs/heads/")) {
+        const short = name.substring("refs/heads/".length);
+        refs.push({ name: short, type: current ? "head" : "branch", current });
+      } else if (name.startsWith("refs/remotes/")) {
+        const short = name.substring("refs/remotes/".length);
+        if (short.endsWith("/HEAD")) continue;
+        refs.push({ name: short, type: "remote", current });
       }
-      return { name, type, current };
-    });
+      // Anything else — refs/stash, notes — is not a branch to draw.
+    }
+    return refs;
   }
 
   async currentBranch(): Promise<string> {
@@ -482,12 +632,23 @@ export class GitService {
       "branch",
       "-a",
       "-vv",
-      "--format=%(refname:short)|%(HEAD)|%(upstream:short)|%(upstream:track,nobracket)",
+      // NUL between the fields: a branch name may contain "|", which used
+      // to be the separator and shifted every field after it.
+      //
+      // The full refname decides local or remote: a slash in the short name
+      // says nothing, `feature/foo` has one too.
+      "--format=%(refname)%00%(HEAD)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(committerdate:unix)",
     ]);
     const result: BranchInfo[] = [];
     for (const line of out.split("\n")) {
       if (!line.trim()) continue;
-      const [name, head, tracking, trackInfo] = line.split("|");
+      const [refname, head, tracking, trackInfo, date] = line.split("\0");
+      const isRemote = refname.startsWith("refs/remotes/");
+      const name = isRemote
+        ? refname.substring("refs/remotes/".length)
+        : refname.replace(/^refs\/heads\//, "");
+      // origin/HEAD points at a branch that is listed anyway.
+      if (isRemote && name.endsWith("/HEAD")) continue;
       let ahead = 0;
       let behind = 0;
       if (trackInfo) {
@@ -496,7 +657,6 @@ export class GitService {
         if (aMatch) ahead = parseInt(aMatch[1]);
         if (bMatch) behind = parseInt(bMatch[1]);
       }
-      const isRemote = name.includes("/");
       result.push({
         name,
         current: head === "*",
@@ -504,13 +664,71 @@ export class GitService {
         tracking: tracking || undefined,
         ahead,
         behind,
+        lastCommit: date ? parseInt(date) || undefined : undefined,
       });
     }
     return result;
   }
 
+  /**
+   * Local branches in the order they were last switched to, most recent
+   * first, read from HEAD's reflog ("checkout: moving from a to b").
+   *
+   * An empty list where there is no reflog yet — a fresh clone, or
+   * core.logAllRefUpdates off — rather than an error: the order is a
+   * convenience, not something to fail over.
+   */
+  async recentBranches(limit = 200): Promise<string[]> {
+    let out: string;
+    try {
+      out = await this.exec(["log", "-g", "--format=%gs", `-n${limit}`, "HEAD", "--"]);
+    } catch {
+      return [];
+    }
+    const seen = new Set<string>();
+    const order: string[] = [];
+    for (const line of out.split("\n")) {
+      const m = /^checkout: moving from (.+) to (.+)$/.exec(line.trim());
+      if (!m) continue;
+      for (const name of [m[2], m[1]]) {
+        if (!seen.has(name)) {
+          seen.add(name);
+          order.push(name);
+        }
+      }
+    }
+    return order;
+  }
+
   async checkout(branch: string): Promise<void> {
     await this.enqueue(() => this.exec(["checkout", branch]));
+  }
+
+  /**
+   * Switches to a local branch. `--` after the name keeps a branch that is
+   * also a file name from being read as a path to restore.
+   */
+  async switchBranch(name: string): Promise<void> {
+    await this.enqueue(() => this.exec(["checkout", name, "--"]));
+  }
+
+  /**
+   * Checks a remote branch out as a local branch of the same name that
+   * tracks it, instead of landing in a detached HEAD on `origin/foo`.
+   *
+   * When a local branch of that name exists already, it is switched to
+   * rather than created a second time.
+   */
+  async checkoutRemoteBranch(remoteBranch: string, remote: string): Promise<string> {
+    const local = remoteBranch.substring(remote.length + 1);
+    await this.enqueue(async () => {
+      const exists = await this.exec(["rev-parse", "--verify", "--quiet", `refs/heads/${local}`])
+        .then(() => true)
+        .catch(() => false);
+      if (exists) await this.exec(["checkout", local, "--"]);
+      else await this.exec(["checkout", "--track", "-b", local, `refs/remotes/${remoteBranch}`]);
+    });
+    return local;
   }
 
   async createBranch(name: string, from?: string): Promise<void> {
@@ -562,22 +780,19 @@ export class GitService {
 
   async diffUntracked(path: string, fullContext = false): Promise<string> {
     const ctxArgs = fullContext ? ["-U99999"] : [];
-    const { file, env } = await this.command();
-    return new Promise((resolve) => {
-      execFile(
-        file,
+    // Through exec like every other command, so it gets core.quotepath=false
+    // too: without it a name outside ASCII came back octal-escaped and the
+    // diff of a new note called "Übersicht.md" read as no differences.
+    try {
+      return await this.exec(
         ["diff", "--no-index", ...ctxArgs, "--", "/dev/null", path],
-        {
-          cwd: this.repoPath,
-          maxBuffer: 50 * 1024 * 1024,
-          timeout: 30000,
-          env,
-        },
-        (_error, stdout) => {
-          resolve(stdout || "");
-        },
+        30000,
+        undefined,
+        [1],
       );
-    });
+    } catch {
+      return "";
+    }
   }
 
   async diffCommit(
@@ -629,6 +844,42 @@ export class GitService {
     }
   }
 
+  /**
+   * A file as it was at `ref`, for reading an old version without touching
+   * the working copy.
+   *
+   * When the commit deleted the file there is nothing at `ref`, so the
+   * version just before it is returned and `beforeDeletion` says so. Null
+   * when the file exists in neither. `binary` is a NUL byte in the content,
+   * the same test git uses: such a file cannot be shown as text.
+   */
+  async fileAtCommit(
+    ref: string,
+    path: string,
+  ): Promise<{ content: string; binary: boolean; beforeDeletion: boolean } | null> {
+    for (const [rev, beforeDeletion] of [
+      [ref, false],
+      [`${ref}^`, true],
+    ] as const) {
+      try {
+        const content = await this.exec(["show", `${rev}:${path}`]);
+        return { content, binary: content.includes("\0"), beforeDeletion };
+      } catch {
+        // Not at this revision; try the one before.
+      }
+    }
+    return null;
+  }
+
+  /** Subject, author and date of one commit, for a header line. */
+  async commitSummary(
+    ref: string,
+  ): Promise<{ hash: string; shortHash: string; subject: string; author: string; date: Date }> {
+    const out = await this.exec(["log", "-1", "--format=%H%x00%h%x00%s%x00%an%x00%aI", ref, "--"]);
+    const [hash, shortHash, subject, author, date] = out.trim().split("\0");
+    return { hash, shortHash, subject, author, date: new Date(date) };
+  }
+
   async showCommitFiles(
     hash: string,
   ): Promise<{ path: string; additions: number; deletions: number }[]> {
@@ -636,31 +887,58 @@ export class GitService {
     // Without it diff-tree compares against a parent, and a root commit has
     // none, so it prints nothing at all — a freshly initialized vault showed
     // "No files changed" for the very commit that added every file.
-    const out = await this.exec(["diff-tree", "--no-commit-id", "-r", "--numstat", "--root", hash]);
-    return out
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => {
-        const [add, del, ...pathParts] = line.split("\t");
-        return {
-          path: pathParts.join("\t"),
-          additions: add === "-" ? 0 : parseInt(add),
-          deletions: del === "-" ? 0 : parseInt(del),
-        };
+    // `-z` because a path holding a quote, a backslash or a tab is otherwise
+    // C-quoted, and the quoted form names no file that can be diffed.
+    const out = await this.exec([
+      "diff-tree",
+      "--no-commit-id",
+      "-r",
+      "--numstat",
+      "-z",
+      "--root",
+      hash,
+    ]);
+    const fields = out.split("\0");
+    const files: { path: string; additions: number; deletions: number }[] = [];
+    for (let i = 0; i < fields.length; i++) {
+      const record = fields[i];
+      if (!record) continue;
+      const [add, del, ...pathParts] = record.split("\t");
+      let path = pathParts.join("\t");
+      // A rename leaves the path empty and follows with the old and the new
+      // path as fields of their own.
+      if (path === "") {
+        path = fields[i + 2] ?? "";
+        i += 2;
+      }
+      files.push({
+        path,
+        additions: add === "-" ? 0 : parseInt(add),
+        deletions: del === "-" ? 0 : parseInt(del),
       });
+    }
+    return files;
   }
 
   async parseDiff(raw: string): Promise<FileDiff[]> {
     const files: FileDiff[] = [];
-    const fileSections = raw.split(/^diff --git /m).filter(Boolean);
+    const fileSections = raw
+      .split(/^(?=diff --(?:git|cc|combined) )/m)
+      .filter((s) => s.startsWith("diff --"));
 
     for (const section of fileSections) {
       const lines = section.split("\n");
-      const headerMatch = lines[0]?.match(/a\/(.*) b\/(.*)/);
-      if (!headerMatch) continue;
+      // `diff --cc` is what git prints for a file with merge conflicts: a
+      // combined diff against every parent, one prefix column per parent.
+      const combined = !lines[0].startsWith("diff --git ");
+      lines[0] = lines[0].replace(/^diff --(?:git|cc|combined) /, "");
+      const paths = combined ? combinedPaths(lines) : diffPaths(lines);
+      if (!paths) continue;
+      // The first hunk header has one more @ than the file has parents.
+      const firstHunk = lines.find((l) => l.startsWith("@@"));
+      const parentCount = combined ? (firstHunk?.match(/^@+/)?.[0].length ?? 3) - 1 : 1;
 
-      const oldPath = headerMatch[1];
-      const newPath = headerMatch[2];
+      const { oldPath, newPath } = paths;
       const binary = lines.some((l) => l.startsWith("Binary files"));
 
       const hunks: DiffHunk[] = [];
@@ -683,7 +961,9 @@ export class GitService {
           else if (line.startsWith("old mode ")) oldMode = line.slice("old mode ".length).trim();
           else if (line.startsWith("new mode ")) newMode = line.slice("new mode ".length).trim();
         }
-        const hunkMatch = line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)/);
+        const hunkMatch = combined
+          ? line.match(/^@{3,} -(\d+)(?:,(\d+))? (?:-\d+(?:,\d+)? )+\+(\d+)(?:,(\d+))? @{3,}(.*)/)
+          : line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)/);
         if (hunkMatch) {
           if (currentHunk) hunks.push(currentHunk);
           oldLine = parseInt(hunkMatch[1]);
@@ -699,6 +979,39 @@ export class GitService {
           continue;
         }
         if (!currentHunk) continue;
+        if (line.startsWith("\\")) {
+          // "\ No newline at end of file" describes the line before it. A diff
+          // that only adds the final newline changes nothing else, and without
+          // this it read as two identical lines.
+          const last = currentHunk.lines[currentHunk.lines.length - 1];
+          if (last) last.noEol = true;
+          continue;
+        }
+        if (combined) {
+          // One prefix column per parent. Shown against the first parent —
+          // the branch being merged into — which is what the file was before.
+          const prefix = line.slice(0, parentCount);
+          const content = line.slice(parentCount);
+          if (prefix.length < parentCount || /[^ +-]/.test(prefix)) continue;
+          if (prefix.includes("-")) {
+            // Not in the result. Only lines the first parent had are deleted
+            // from its point of view; the rest were never there.
+            if (prefix[0] !== "-") continue;
+            currentHunk.lines.push({ type: "del", content, oldLineNo: oldLine++ });
+            deletions++;
+          } else if (prefix[0] === "+") {
+            currentHunk.lines.push({ type: "add", content, newLineNo: newLine++ });
+            additions++;
+          } else {
+            currentHunk.lines.push({
+              type: "context",
+              content,
+              oldLineNo: oldLine++,
+              newLineNo: newLine++,
+            });
+          }
+          continue;
+        }
         if (line.startsWith("+")) {
           currentHunk.lines.push({
             type: "add",
@@ -753,7 +1066,9 @@ export class GitService {
     } catch {
       // No upstream. Whether there is anything to publish then depends on the
       // branch having commits at all — a fresh repository has none.
-      return { ahead: 0, behind: 0, hasUpstream: false, hasCommits: await this.hasCommits() };
+      const [hasCommits, branch] = await Promise.all([this.hasCommits(), this.symbolicBranch()]);
+      // A detached HEAD has no upstream either, and nothing to publish.
+      return { ahead: 0, behind: 0, hasUpstream: false, hasCommits, detached: branch === null };
     }
   }
 
@@ -787,12 +1102,14 @@ export class GitService {
 
   async stashList(): Promise<StashEntry[]> {
     try {
-      const out = await this.exec(["stash", "list", "--format=%gd|%gs|%aI"]);
+      // NUL between the fields, since a stash message is free text: with "|"
+      // a message holding one was cut there and the date read from the rest.
+      const out = await this.exec(["stash", "list", "--format=%gd%x00%gs%x00%aI"]);
       return out
         .split("\n")
         .filter(Boolean)
         .map((line) => {
-          const [ref, message, dateStr] = line.split("|");
+          const [ref, message, dateStr] = line.split("\0");
           const index = parseInt(ref.replace("stash@{", "").replace("}", ""));
           return { index, message, date: new Date(dateStr) };
         });
@@ -873,9 +1190,13 @@ export class GitService {
         return parseIdentity(
           await this.execAllowing([1], ["config", "--show-scope", "--get-regexp", pattern]),
         );
-      } catch {
+      } catch (e: unknown) {
         // A git too old for --show-scope. The values are still readable, and
-        // everything but naming their origin still works.
+        // everything but naming their origin still works. Any other failure,
+        // such as a config file that does not parse, is passed on: it says
+        // nothing about the option, and taking it as an answer lost the
+        // scopes for the rest of the session.
+        if (!GitService.refusedOption(e, "show-scope")) throw e;
         this.supportsConfigScope = false;
       }
     }
@@ -916,6 +1237,129 @@ export class GitService {
         : current + "\n" + pattern + "\n";
     await this.writeGitignore(newContent);
   }
+}
+
+/**
+ * The old and new path of one file section of a diff, given its lines with
+ * the leading `diff --git ` already split off.
+ *
+ * The `a/… b/…` header alone cannot be split reliably: a path that holds
+ * " b/" reads as a rename, and a path git had to quote — one with a `"`, a
+ * backslash or a tab — matched nothing, so the file silently dropped out of
+ * the diff. The lines after it name each side on its own, so those are read
+ * first and the header is only the fallback for sections that have none of
+ * them, such as an empty new file.
+ */
+function diffPaths(lines: string[]): { oldPath: string; newPath: string } | null {
+  let oldPath: string | null = null;
+  let newPath: string | null = null;
+  for (const line of lines.slice(1)) {
+    if (line.startsWith("@@")) break;
+    if (line.startsWith("rename from ") || line.startsWith("copy from ")) {
+      oldPath = unquoteCPath(line.slice(line.indexOf(" from ") + 6));
+    } else if (line.startsWith("rename to ") || line.startsWith("copy to ")) {
+      newPath = unquoteCPath(line.slice(line.indexOf(" to ") + 4));
+    } else if (line.startsWith("--- ")) {
+      oldPath = oldPath ?? sidePath(line.slice(4), "a/");
+    } else if (line.startsWith("+++ ")) {
+      newPath = newPath ?? sidePath(line.slice(4), "b/");
+    }
+  }
+  if (oldPath !== null || newPath !== null) {
+    // /dev/null on one side: an added or a deleted file, named by the other.
+    return { oldPath: oldPath ?? newPath ?? "", newPath: newPath ?? oldPath ?? "" };
+  }
+  return headerPaths(lines[0] ?? "");
+}
+
+/** A combined diff names one path, in its header and on its `---`/`+++` lines. */
+function combinedPaths(lines: string[]): { oldPath: string; newPath: string } {
+  const fromLines = diffPaths(["", ...lines.slice(1)]);
+  const path = fromLines?.newPath || unquoteCPath(lines[0]);
+  return { oldPath: path, newPath: path };
+}
+
+/** A `---`/`+++` name: null for /dev/null, the path without its prefix otherwise. */
+function sidePath(raw: string, prefix: string): string | null {
+  // git appends a tab to the name when it contains a space, so that patch
+  // tools can tell where it ends. A path with a tab of its own is quoted.
+  const name = unquoteCPath(raw.endsWith("\t") ? raw.slice(0, -1) : raw);
+  if (name === "/dev/null") return null;
+  return name.startsWith(prefix) ? name.slice(prefix.length) : name;
+}
+
+/** The paths from a `diff --git` header line, for sections without `---`/`+++`. */
+function headerPaths(header: string): { oldPath: string; newPath: string } | null {
+  if (header.startsWith('"')) {
+    const first = readCQuoted(header, 0);
+    if (!first) return null;
+    const rest = header.slice(first.end + 2);
+    const second = rest.startsWith('"') ? unquoteCPath(rest) : rest;
+    return {
+      oldPath: first.value.replace(/^a\//, ""),
+      newPath: second.replace(/^b\//, ""),
+    };
+  }
+  // Without a rename both halves are the same path, which settles where the
+  // header splits no matter what the path contains.
+  if ((header.length - 5) % 2 === 0) {
+    const path = header.slice(2, 2 + (header.length - 5) / 2);
+    if (header === `a/${path} b/${path}`) return { oldPath: path, newPath: path };
+  }
+  const match = header.match(/^a\/(.*) b\/(.*)$/);
+  if (!match) return null;
+  return { oldPath: match[1], newPath: match[2] };
+}
+
+/** Undoes git's C-style quoting of a path; a path without quotes is returned as is. */
+function unquoteCPath(raw: string): string {
+  if (!raw.startsWith('"')) return raw;
+  return readCQuoted(raw, 0)?.value ?? raw;
+}
+
+const C_ESCAPES: Record<string, number> = {
+  a: 7,
+  b: 8,
+  t: 9,
+  n: 10,
+  v: 11,
+  f: 12,
+  r: 13,
+  '"': 34,
+  "\\": 92,
+};
+
+/**
+ * Reads the quoted string starting at `start`, returning its value and the
+ * index of the closing quote. Octal escapes are bytes of UTF-8, so the value
+ * is assembled as bytes and decoded once at the end.
+ */
+function readCQuoted(text: string, start: number): { value: string; end: number } | null {
+  const bytes: number[] = [];
+  const encoder = new TextEncoder();
+  for (let i = start + 1; i < text.length; i++) {
+    const ch = String.fromCodePoint(text.codePointAt(i) ?? 0);
+    if (ch === '"') return { value: new TextDecoder().decode(new Uint8Array(bytes)), end: i };
+    if (ch !== "\\") {
+      bytes.push(...encoder.encode(ch));
+      // A character outside the BMP is two code units long.
+      i += ch.length - 1;
+      continue;
+    }
+    const next = text[i + 1] ?? "";
+    const octal = text.slice(i + 1, i + 4);
+    if (/^[0-7]{3}$/.test(octal)) {
+      bytes.push(parseInt(octal, 8));
+      i += 3;
+    } else if (next in C_ESCAPES) {
+      bytes.push(C_ESCAPES[next]);
+      i += 1;
+    } else {
+      bytes.push(...encoder.encode(next));
+      i += 1;
+    }
+  }
+  return null;
 }
 
 export class GitError extends Error {

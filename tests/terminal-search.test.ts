@@ -71,6 +71,16 @@ describe("the colour a match is painted in", () => {
     expect(isDark("rgba(255, 255, 255, 0.9)")).toBe(false);
   });
 
+  /** Obsidian's own variables are hsl(), and a light theme read as dark
+      painted dim amber on white. */
+  it("reads hsl(), the way Obsidian writes its colours", () => {
+    expect(isDark("hsl(0, 0%, 100%)")).toBe(false);
+    expect(isDark("hsl(40, 20%, 96%)")).toBe(false);
+    expect(isDark("hsla(220 10% 12% / 0.9)")).toBe(true);
+    expect(isDark("hsl(258deg 88% 85%)")).toBe(false);
+    expect(isDark("hsl(240, 100%, 25%)")).toBe(true);
+  });
+
   it("takes a background it cannot read for a dark one, which terminals are", () => {
     expect(isDark("")).toBe(true);
     expect(isDark("var(--background-primary)")).toBe(true);

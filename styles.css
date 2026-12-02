@@ -23,6 +23,12 @@
   --gs-mono: var(--font-monospace);
   --gs-graph-col-width: 60px;
   --gs-ref-col-width: 140px;
+  --gs-author-col-width: 100px;
+  --gs-files-col-width: 50px;
+  --gs-date-col-width: 65px;
+  --gs-hash-col-width: 55px;
+  /* The message keeps this much room; past it the table scrolls sideways. */
+  --gs-msg-col-min-width: 160px;
 }
 
 /* ================================================================
@@ -180,8 +186,49 @@
 }
 
 .gs-col {
+  position: relative;
   padding: 0 6px;
   flex-shrink: 0;
+  /* One line per heading: "Commit message" wrapped onto "Author" before. */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Drag handle on a header cell's right edge; double-click resets the width. */
+.gs-col-resizer {
+  position: absolute;
+  top: -4px;
+  right: 0;
+  bottom: -4px;
+  width: 7px;
+  cursor: col-resize;
+  z-index: 2;
+}
+.gs-col-resizer::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 3px;
+  width: 1px;
+  background-color: var(--gs-border);
+  opacity: 0;
+  transition: opacity 0.1s;
+}
+.gs-graph-header:hover .gs-col-resizer::after {
+  opacity: 1;
+}
+.gs-col-resizer:hover::after,
+.gs-col-resizing .gs-col-resizer::after {
+  width: 2px;
+  left: 2px;
+  background-color: var(--interactive-accent);
+  opacity: 1;
+}
+.gs-col-resizing {
+  cursor: col-resize;
+  user-select: none;
 }
 .gs-col-ref {
   width: var(--gs-ref-col-width);
@@ -191,13 +238,13 @@
 }
 .gs-col-msg {
   flex: 1;
-  min-width: 0;
+  min-width: var(--gs-msg-col-min-width);
 }
 .gs-col-author {
-  width: 100px;
+  width: var(--gs-author-col-width);
 }
 .gs-col-files {
-  width: 50px;
+  width: var(--gs-files-col-width);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -207,7 +254,7 @@
   height: 12px;
 }
 .gs-col-date {
-  width: 65px;
+  width: var(--gs-date-col-width);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -217,7 +264,7 @@
   height: 12px;
 }
 .gs-col-hash {
-  width: 55px;
+  width: var(--gs-hash-col-width);
   font-family: var(--gs-mono);
 }
 
@@ -236,6 +283,8 @@
 .gs-graph-svg {
   position: absolute;
   top: 0;
+  /* In the graph column, after the branch/tag column — not under its pills. */
+  left: var(--gs-ref-col-width);
   pointer-events: none;
   z-index: 1;
   overflow: visible;
@@ -269,7 +318,9 @@
   box-shadow: inset 2px 0 0 var(--gs-accent);
 }
 
+/* Always the first row: it is never recycled, so its place is fixed here. */
 .gs-row-wc {
+  top: 0;
   border-bottom: 1px solid var(--gs-border);
 }
 
@@ -297,17 +348,17 @@
 }
 .gs-cell-msg {
   flex: 1;
-  min-width: 0;
+  min-width: var(--gs-msg-col-min-width);
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .gs-cell-author {
-  width: 100px;
+  width: var(--gs-author-col-width);
   color: var(--gs-text-muted);
   font-size: 12px;
 }
 .gs-cell-files {
-  width: 50px;
+  width: var(--gs-files-col-width);
   display: flex;
   align-items: center;
   gap: 3px;
@@ -315,12 +366,12 @@
   font-size: 12px;
 }
 .gs-cell-date {
-  width: 65px;
+  width: var(--gs-date-col-width);
   color: var(--gs-text-faint);
   font-size: 12px;
 }
 .gs-cell-hash {
-  width: 55px;
+  width: var(--gs-hash-col-width);
   font-family: var(--gs-mono);
   color: var(--gs-text-faint);
   font-size: 11px;
@@ -1439,12 +1490,6 @@
   font-size: 11px;
   color: var(--gs-text-faint);
 }
-.gs-sg-changes-actions {
-  display: flex;
-  gap: 6px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--gs-border);
-}
 .gs-sg-changes-files {
   flex: 1;
   overflow-y: auto;
@@ -1788,22 +1833,17 @@
 
 .gs-sg-detail-actions {
   display: flex;
-  gap: 6px;
-  margin-bottom: 8px;
+  justify-content: flex-end;
+  gap: 2px;
+  margin-bottom: 4px;
 }
 
-.gs-sg-detail-btn {
-  font-size: 11px;
-  padding: 3px 8px;
-  border: 1px solid var(--gs-border);
-  border-radius: 4px;
-  background: var(--gs-bg);
-  color: var(--gs-text);
-  cursor: pointer;
-}
-
-.gs-sg-detail-btn:hover {
-  background: var(--gs-bg-hover);
+/* A commit's actions: small icons on the right, labels in the tooltip. */
+.gs-sg-changes-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 2px;
+  margin-left: auto;
 }
 
 .gs-sg-detail-files {
@@ -2540,6 +2580,105 @@
 .git-sb-branch {
   font-size: 12px;
 }
+.git-sb-branch-target {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px;
+  border-radius: var(--radius-s);
+}
+.git-sb-branch-target:hover {
+  background-color: var(--background-modifier-hover);
+}
+
+/* Branch switcher: a quick pick in the style of the command palette. */
+.gs-branch-switcher .suggestion-item.gs-bs-item {
+  padding: 0;
+}
+.gs-bs-group {
+  padding: 8px 12px 4px;
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-faint);
+  border-top: 1px solid var(--background-modifier-border);
+}
+.gs-bs-separated {
+  border-top: 1px solid var(--background-modifier-border);
+}
+.gs-bs-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  min-width: 0;
+}
+.gs-branch-switcher .suggestion-item.is-selected .gs-bs-row {
+  background-color: var(--background-modifier-hover);
+}
+.gs-branch-switcher .suggestion-item.is-selected .gs-bs-group {
+  background-color: var(--background-primary);
+}
+.gs-bs-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--text-muted);
+}
+.gs-bs-icon svg {
+  width: 16px;
+  height: 16px;
+}
+.gs-bs-current .gs-bs-icon {
+  color: var(--color-green);
+}
+.gs-bs-main {
+  flex: 1;
+  min-width: 0;
+}
+.gs-bs-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gs-bs-name .suggestion-highlight {
+  color: var(--text-accent);
+  font-weight: var(--font-bold);
+}
+.gs-bs-badge {
+  margin-left: 8px;
+  padding: 1px 6px;
+  border-radius: var(--radius-s);
+  font-size: var(--font-ui-smaller);
+  color: var(--color-green);
+  background-color: rgb(var(--color-green-rgb), 0.15);
+}
+.gs-bs-sub {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+.gs-bs-error {
+  color: var(--text-error);
+}
+.gs-bs-invalid .gs-bs-icon {
+  color: var(--text-error);
+}
+.gs-bs-meta {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-faint);
+}
+.gs-bs-tracking {
+  font-family: var(--font-monospace);
+}
+.gs-bs-sync {
+  display: inline-flex;
+  gap: 4px;
+  color: var(--text-accent);
+}
 .git-sb-sync {
   font-size: 11px;
   color: var(--gs-accent);
@@ -2871,6 +3010,14 @@
 .gs-terminal-tab.gs-terminal-color-pink,
 .gs-terminal-tab.gs-terminal-color-pink:hover {
   color: var(--color-pink);
+}
+
+/* A colour picked freely is the one tint that does not follow the theme; the
+   value comes in through a variable set on the element, never an inline
+   colour. */
+.gs-terminal-tab.gs-terminal-color-custom,
+.gs-terminal-tab.gs-terminal-color-custom:hover {
+  color: var(--gs-session-color);
 }
 
 /* Narrow pane: a column of icons on the right would leave nothing for the
@@ -3262,6 +3409,138 @@
   background: var(--color-pink);
 }
 
+/* "Custom" is a colour wheel until a colour is picked, then that colour. */
+.gs-appearance-color-custom {
+  background: conic-gradient(
+    hsl(0deg 80% 60%),
+    hsl(60deg 80% 55%),
+    hsl(120deg 60% 50%),
+    hsl(180deg 70% 50%),
+    hsl(240deg 70% 60%),
+    hsl(300deg 70% 60%),
+    hsl(360deg 80% 60%)
+  );
+}
+
+.gs-appearance-color.gs-terminal-color-custom {
+  background: var(--gs-session-color);
+}
+
+.gs-appearance-color-hex {
+  width: 6.5em;
+  height: 26px;
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-smaller);
+}
+
+.gs-appearance-color-hex.gs-appearance-color-hex-invalid {
+  border-color: var(--color-red);
+}
+
+/* Searches every icon Obsidian has; the pool below it is what shows while it
+   is empty. */
+.gs-appearance-icon-search {
+  width: 100%;
+  margin-bottom: 8px;
+}
+
+.gs-appearance-icon-label,
+.gs-appearance-icon-note {
+  padding: 0 4px;
+  font-size: var(--font-ui-smaller);
+  color: var(--gs-text-muted);
+}
+
+.gs-appearance-icon-note:empty {
+  display: none;
+}
+
+/* Saturation and brightness for the hue on the slider: the hue underneath,
+   white fading in from the left, black from the bottom. */
+.gs-cp {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 4px 0;
+}
+
+.gs-cp-area {
+  --gs-cp-hue: #f00;
+  --gs-cp-x: 100%;
+  --gs-cp-y: 0%;
+  position: relative;
+  height: 120px;
+  border-radius: 6px;
+  background:
+    linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, transparent),
+    var(--gs-cp-hue);
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.gs-cp-thumb {
+  position: absolute;
+  left: var(--gs-cp-x);
+  top: var(--gs-cp-y);
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 50%);
+  pointer-events: none;
+  opacity: 0.45;
+}
+
+.gs-cp-area.gs-cp-active .gs-cp-thumb {
+  opacity: 1;
+}
+
+.gs-cp-hue.gs-cp-hue {
+  width: 100%;
+  height: 12px;
+  margin: 0;
+  border-radius: 6px;
+  background: linear-gradient(
+    to right,
+    #f00 0%,
+    #ff0 16.67%,
+    #0f0 33.33%,
+    #0ff 50%,
+    #00f 66.67%,
+    #f0f 83.33%,
+    #f00 100%
+  );
+  appearance: none;
+}
+
+.gs-cp-hue::-webkit-slider-thumb {
+  width: 14px;
+  height: 14px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 50%);
+  appearance: none;
+  cursor: pointer;
+}
+
+/* The icons scroll in a box of their own, so the wheel goes through the whole
+   library while the colour controls above stay put. */
+.gs-appearance-icon-scroll {
+  max-height: 260px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.gs-appearance-icon-scroll .gs-appearance-icon-label {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 4px;
+  background: var(--modal-background, var(--background-primary));
+}
+
 .gs-appearance-icons {
   display: grid;
   grid-template-columns: repeat(8, 1fr);
@@ -3290,36 +3569,40 @@
 
 /* The grid is tinted with the colour that is currently picked, so a colour is
    previewed on every icon before a glyph is chosen. */
-.gs-appearance-icon.gs-terminal-color-red {
+.gs-appearance-icon-scroll.gs-terminal-color-red .gs-appearance-icon {
   color: var(--color-red);
 }
 
-.gs-appearance-icon.gs-terminal-color-orange {
+.gs-appearance-icon-scroll.gs-terminal-color-orange .gs-appearance-icon {
   color: var(--color-orange);
 }
 
-.gs-appearance-icon.gs-terminal-color-yellow {
+.gs-appearance-icon-scroll.gs-terminal-color-yellow .gs-appearance-icon {
   color: var(--color-yellow);
 }
 
-.gs-appearance-icon.gs-terminal-color-green {
+.gs-appearance-icon-scroll.gs-terminal-color-green .gs-appearance-icon {
   color: var(--color-green);
 }
 
-.gs-appearance-icon.gs-terminal-color-cyan {
+.gs-appearance-icon-scroll.gs-terminal-color-cyan .gs-appearance-icon {
   color: var(--color-cyan);
 }
 
-.gs-appearance-icon.gs-terminal-color-blue {
+.gs-appearance-icon-scroll.gs-terminal-color-blue .gs-appearance-icon {
   color: var(--color-blue);
 }
 
-.gs-appearance-icon.gs-terminal-color-purple {
+.gs-appearance-icon-scroll.gs-terminal-color-purple .gs-appearance-icon {
   color: var(--color-purple);
 }
 
-.gs-appearance-icon.gs-terminal-color-pink {
+.gs-appearance-icon-scroll.gs-terminal-color-pink .gs-appearance-icon {
   color: var(--color-pink);
+}
+
+.gs-appearance-icon-scroll.gs-terminal-color-custom .gs-appearance-icon {
+  color: var(--gs-session-color);
 }
 
 .gs-appearance-icon svg {
@@ -3618,4 +3901,81 @@
   background: var(--background-modifier-error);
   color: var(--text-on-accent);
   font-size: var(--font-ui-smaller);
+}
+
+/* File at a commit: a read-only snapshot in its own tab. */
+.gs-snapshot-view {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+}
+.gs-snapshot-header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  background-color: var(--background-secondary);
+}
+.gs-snapshot-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: var(--font-semibold);
+}
+.gs-snapshot-icon {
+  display: inline-flex;
+  color: var(--text-accent);
+}
+.gs-snapshot-readonly {
+  padding: 1px 6px;
+  border-radius: var(--radius-s);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-normal);
+  color: var(--text-muted);
+  background-color: var(--background-modifier-hover);
+}
+.gs-snapshot-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+}
+.gs-snapshot-hash {
+  font-family: var(--font-monospace);
+  color: var(--text-accent);
+}
+.gs-snapshot-actions {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+}
+.gs-snapshot-body {
+  flex: 1;
+  overflow: auto;
+  padding: 16px 24px;
+}
+.gs-snapshot-markdown {
+  max-width: var(--file-line-width);
+  margin: 0 auto;
+}
+.gs-snapshot-raw {
+  margin: 0;
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-small);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.gs-snapshot-note {
+  margin-bottom: 12px;
+  padding: 6px 10px;
+  border-radius: var(--radius-s);
+  color: var(--text-warning);
+  background-color: var(--background-modifier-hover);
+}
+.gs-snapshot-empty {
+  padding: 24px;
+  text-align: center;
+  color: var(--text-muted);
 }

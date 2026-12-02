@@ -4,7 +4,8 @@ import { SearchAddon } from "@xterm/addon-search";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { Platform } from "obsidian";
 import { spawn } from "../utils/node-api";
-import type { SpawnedProcess } from "../utils/node-api";
+import type { ReadableStream, SpawnedProcess, WritableStream } from "../utils/node-api";
+import { OutputFlow } from "./output-flow";
 import { HANDSHAKE, limitationNotice } from "./pty-backend";
 import type { PtyBackendSpec } from "./pty-backend";
 import { HandshakeBuffer } from "./handshake";
@@ -74,6 +75,15 @@ export class TerminalSession {
   private handshakeTimer: number | null = null;
   private preludeSent = false;
   private errorEl: HTMLElement | null = null;
+  /**
+   * Set once and never cleared. A start that is still resolving its backend
+   * when the session is closed would otherwise go on to spawn a shell that
+   * nothing will ever end.
+   */
+  private disposed = false;
+  /** Backpressure for the current process; a new one per process, so a
+      write still pending for an old one cannot pause or resume the next. */
+  private flow: OutputFlow | null = null;
 
   constructor(
     id: string,
@@ -181,6 +191,19 @@ export class TerminalSession {
     return this.search.find(term, options, direction);
   }
 
+  /**
+   * Takes over the colours of a theme that changed while the session was
+   * running: xterm reads its theme once, so switching Obsidian between light
+   * and dark used to leave every open terminal in the old one. The search
+   * highlights are worked out from the background, so they are repainted too.
+   */
+  setTheme(theme: Record<string, string>): void {
+    if (this.disposed) return;
+    this.opts.theme = theme;
+    this.terminal.options.theme = theme;
+    this.search.repaint();
+  }
+
   /** Drops the highlighting, for a search bar that is being closed. */
   clearSearch(): void {
     this.search.clear();
@@ -197,6 +220,8 @@ export class TerminalSession {
   }
 
   dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     this.stopProcess();
     this.searchAddon.dispose();
     this.clearHandshakeTimer();
@@ -217,6 +242,7 @@ export class TerminalSession {
    * repeating the one that failed.
    */
   private async start(): Promise<void> {
+    if (this.disposed) return;
     this.clearFailure();
     this.preludeSent = false;
 
@@ -224,9 +250,12 @@ export class TerminalSession {
     try {
       launch = await this.opts.launch();
     } catch (e: unknown) {
-      this.showFailure(message(e), false);
+      if (!this.disposed) this.showFailure(message(e), false);
       return;
     }
+    // Closed while the backend was being resolved: there is no one left to
+    // end a shell started now.
+    if (this.disposed) return;
     this.launch = launch;
 
     const env = {
@@ -240,12 +269,18 @@ export class TerminalSession {
       ...launch.env,
     };
 
+    let proc: SpawnedProcess;
     try {
-      this.shellProcess = spawn(launch.file, launch.args, { cwd: this.opts.cwd, env });
+      proc = spawn(launch.file, launch.args, { cwd: this.opts.cwd, env });
     } catch (e: unknown) {
       this.showFailure(message(e), false);
       return;
     }
+    this.shellProcess = proc;
+    this.flow = new OutputFlow(
+      (data, done) => this.terminal.write(data, done),
+      (paused) => pauseOutput(proc, paused),
+    );
 
     this.handshake = launch.spec.handshake ? new HandshakeBuffer(HANDSHAKE) : null;
     if (this.handshake) {
@@ -255,12 +290,22 @@ export class TerminalSession {
       this.sendPrelude();
     }
 
-    for (const stream of [this.shellProcess.stdout, this.shellProcess.stderr]) {
-      stream?.on("data", (data: Uint8Array | string) => this.receive(data));
+    // Every listener answers for this process only. "Try again" stops the old
+    // one without detaching what listens to it, and its late close would
+    // otherwise be read as the new bridge failing its handshake.
+    const current = (): boolean => proc === this.shellProcess;
+
+    for (const stream of [proc.stdout, proc.stderr]) {
+      stream?.on("data", (data: Uint8Array | string) => {
+        if (current()) this.receive(data);
+      });
     }
 
-    this.shellProcess.on("close", (code: number | null) => this.onProcessClosed(code));
-    this.shellProcess.on("error", (err: Error) => {
+    proc.on("close", (code: number | null) => {
+      if (current()) this.onProcessClosed(code);
+    });
+    proc.on("error", (err: Error) => {
+      if (this.disposed || !current()) return;
       if (this.awaitingHandshake()) this.showFailure(err.message, false);
       else this.writeError(`[Shell error: ${err.message}]`);
     });
@@ -271,6 +316,7 @@ export class TerminalSession {
    * announced itself.
    */
   private receive(data: Uint8Array | string): void {
+    if (this.disposed) return;
     const bytes = typeof data === "string" ? encode(data) : new Uint8Array(data);
 
     if (this.handshake && !this.handshake.ready) {
@@ -280,11 +326,16 @@ export class TerminalSession {
       // Only now: before the bridge has its pty open there is nothing on the
       // other end to read what we would type.
       this.sendPrelude();
-      if (released.length > 0) this.terminal.write(released);
+      if (released.length > 0) this.output(released);
       return;
     }
 
-    this.terminal.write(bytes);
+    this.output(bytes);
+  }
+
+  private output(bytes: Uint8Array): void {
+    if (this.flow) this.flow.push(bytes);
+    else this.terminal.write(bytes);
   }
 
   /**
@@ -293,6 +344,7 @@ export class TerminalSession {
    * words. That is the difference the handshake exists to make.
    */
   private onProcessClosed(code: number | null): void {
+    if (this.disposed) return;
     if (this.awaitingHandshake()) {
       this.showFailure(this.handshake?.text() ?? "", false);
       return;
@@ -375,13 +427,10 @@ export class TerminalSession {
   }
 
   private stopProcess(): void {
-    if (!this.shellProcess) return;
-    try {
-      this.shellProcess.kill("SIGHUP");
-    } catch {
-      // already gone
-    }
+    const proc = this.shellProcess;
+    if (!proc) return;
     this.shellProcess = null;
+    endProcess(proc, Platform.isWin);
   }
 
   private writeError(message: string): void {
@@ -400,6 +449,47 @@ export class TerminalSession {
 
   private notify(): void {
     for (const handler of this.stateHandlers) handler();
+  }
+}
+
+/** A process's output as Node hands it over, which can also be paused. */
+type PausableOutput = ReadableStream & { pause?: () => void; resume?: () => void };
+
+/** Stops or restarts reading a process's output while the terminal catches up. */
+function pauseOutput(proc: SpawnedProcess, paused: boolean): void {
+  for (const stream of [proc.stdout, proc.stderr]) {
+    const output: PausableOutput | null = stream;
+    if (paused) output?.pause?.();
+    else output?.resume?.();
+  }
+}
+
+/** A process's stdin as Node hands it over, which can also be closed. */
+type ClosableInput = WritableStream & { end?: () => void };
+
+/**
+ * Ends a shell the way its platform understands.
+ *
+ * SIGHUP is what a terminal sends when it goes away, and what a shell expects.
+ * Windows has no such signal: libuv refuses it, the throw used to be taken for
+ * a process that was already gone, and cmd or PowerShell kept running. There
+ * the input is closed — which ends a shell reading from it — and the process is
+ * terminated.
+ */
+export function endProcess(proc: SpawnedProcess, windows: boolean): void {
+  if (windows) {
+    const input: ClosableInput | null = proc.stdin;
+    try {
+      input?.end?.();
+    } catch {
+      // input already closed
+    }
+  }
+  try {
+    if (windows) proc.kill();
+    else proc.kill("SIGHUP");
+  } catch {
+    // already gone
   }
 }
 

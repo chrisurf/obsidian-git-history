@@ -267,6 +267,33 @@ describe("DiffView — words that changed", () => {
       expect(marks(view, "git-diff-char-add")).toEqual(["überfrachtet"]);
     });
 
+    it(`draws the diff once when two loads overlap in the ${mode} layout`, async () => {
+      const parser = new GitService("/vault");
+      const pending: ((raw: string) => void)[] = [];
+      const git = {
+        diff: () => new Promise<string>((r) => pending.push(r)),
+        diffUntracked: async () => "",
+        parseDiff: (raw: string) => parser.parseDiff(raw),
+        getRepoRoot: async () => "/vault",
+      } as unknown as GitService;
+      const view = new DiffView(new WorkspaceLeaf(), {
+        git,
+        settings: { diffViewMode: mode },
+      } as never);
+      await view.onOpen();
+
+      view.setFile("REPORT.md");
+      view.setFile("REPORT.md");
+      pending[1](RAW);
+      await flushAsync();
+      pending[0](RAW);
+      await flushAsync();
+      flushFrames();
+
+      const wrappers = view.contentEl.querySelectorAll(".git-diff-sbs, .git-diff-inline");
+      expect(wrappers.length, "the diff was drawn twice").toBe(1);
+    });
+
     it(`keeps the line's text whole around the marks in the ${mode} layout`, async () => {
       const view = await mountDiff(mode);
       const texts = Array.from(view.contentEl.querySelectorAll(".git-diff-content")).map(
@@ -279,6 +306,98 @@ describe("DiffView — words that changed", () => {
       expect(texts).toContain("function render() { return 1; }");
     });
   }
+});
+
+describe("DiffView — minimap dragging", () => {
+  it("listens on the view's own document, and only while the view lives", async () => {
+    const { view } = await mount();
+
+    const registered = (view as unknown as { domEvents: { el: unknown; type: string }[] })
+      .domEvents;
+    expect(registered.map((e) => [e.el, e.type])).toEqual([
+      [document, "mousemove"],
+      [document, "mouseup"],
+    ]);
+    // Every listener goes through the view, so unloading it removes them all.
+    view.unload();
+    expect(registered).toEqual([]);
+  });
+});
+
+/**
+ * The Changes section opens a file's worktree diff. When every change of the
+ * file is staged, that diff is empty and the view shows the staged one — the
+ * hunk buttons have to act on that, not on the worktree it did not show.
+ */
+describe("DiffView — hunk buttons follow the side on screen", () => {
+  const RAW = [
+    "diff --git a/note.md b/note.md",
+    "--- a/note.md",
+    "+++ b/note.md",
+    "@@ -1,2 +1,2 @@",
+    "-old",
+    "+new",
+    " same",
+    "",
+  ].join("\n");
+
+  async function buttonsFor(
+    diff: (paths: string[], staged: boolean) => string,
+    setFile: (view: DiffView) => void,
+    mode: "side-by-side" | "inline" = "side-by-side",
+  ): Promise<string[]> {
+    const parser = new GitService("/vault");
+    const git = {
+      diff: async (paths: string[], staged: boolean) => diff(paths, staged),
+      diffCommitAgainstParent: async () => RAW,
+      diffUntracked: async () => "",
+      parseDiff: (raw: string) => parser.parseDiff(raw),
+      getRepoRoot: async () => "/vault",
+    } as unknown as GitService;
+    const view = new DiffView(new WorkspaceLeaf(), {
+      git,
+      settings: { diffViewMode: mode },
+    } as never);
+    await view.onOpen();
+    setFile(view);
+    await flushAsync();
+    return Array.from(view.contentEl.querySelectorAll(".git-diff-hunk-btn")).map(
+      (b) => b.textContent ?? "",
+    );
+  }
+
+  it("offers stage and revert for worktree changes", async () => {
+    const buttons = await buttonsFor(
+      (_, staged) => (staged ? "" : RAW),
+      (v) => v.setFile("note.md"),
+    );
+    expect(buttons).toEqual(["Stage hunk", "Revert"]);
+  });
+
+  it("offers unstage when the worktree diff was empty and the staged one is shown", async () => {
+    const buttons = await buttonsFor(
+      (_, staged) => (staged ? RAW : ""),
+      (v) => v.setFile("note.md"),
+    );
+    expect(buttons).toEqual(["Unstage hunk"]);
+  });
+
+  it("offers unstage in the inline layout too", async () => {
+    const buttons = await buttonsFor(
+      (_, staged) => (staged ? RAW : ""),
+      (v) => v.setFile("note.md", undefined, true),
+      "inline",
+    );
+    expect(buttons).toEqual(["Unstage"]);
+  });
+
+  it("offers nothing for a commit's diff", async () => {
+    const buttons = await buttonsFor(
+      () => "",
+      (v) => v.setFile("note.md", "57ed234"),
+    );
+    expect(buttons).toEqual([]);
+  });
 });
 
 /**

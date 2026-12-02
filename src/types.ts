@@ -2,6 +2,7 @@ export const SOURCE_CONTROL_VIEW_TYPE = "git-history-source-control";
 export const GRAPH_VIEW_TYPE = "git-history-graph";
 export const DIFF_VIEW_TYPE = "git-history-diff";
 export const TERMINAL_VIEW_TYPE = "git-history-terminal";
+export const SNAPSHOT_VIEW_TYPE = "git-history-snapshot";
 
 /**
  * Status letters git can report per side. "." is porcelain v2's "unchanged"
@@ -62,6 +63,8 @@ export interface BranchInfo {
   tracking?: string;
   ahead: number;
   behind: number;
+  /** Committer date of the branch tip, in seconds since the epoch. */
+  lastCommit?: number;
 }
 
 export interface RemoteInfo {
@@ -76,6 +79,8 @@ export interface UpstreamState {
   behind: number;
   hasUpstream: boolean;
   hasCommits: boolean;
+  /** HEAD is not on a branch, so there is nothing to push or publish. */
+  detached?: boolean;
 }
 
 export interface StashEntry {
@@ -98,6 +103,9 @@ export interface DiffLine {
   content: string;
   oldLineNo?: number;
   newLineNo?: number;
+  /** The file ends with this line and no newline after it — git's
+      "\ No newline at end of file", which belongs to the line before it. */
+  noEol?: boolean;
 }
 
 export interface FileDiff {
@@ -150,6 +158,8 @@ export interface GitHistorySettings {
    */
   autoPullEnabled: boolean;
   diffViewMode: "side-by-side" | "inline";
+  /** Column widths of the graph table the user dragged, in pixels, by column key. */
+  graphColumnWidths: Record<string, number>;
   /**
    * Hide files Obsidian has no viewer for from a commit's file list. On by
    * default: a commit's list is for getting to a note, and rows that cannot be
@@ -217,6 +227,7 @@ export const DEFAULT_SETTINGS: GitHistorySettings = {
   autoFetchInterval: 300,
   autoPullEnabled: false,
   diffViewMode: "side-by-side",
+  graphColumnWidths: {},
   onlySupportedFileTypes: true,
   showStatusBar: true,
   fileListMode: "tree",

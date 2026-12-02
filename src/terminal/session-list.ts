@@ -6,14 +6,14 @@
  * end to end — this half is where the decisions are ("which session takes over
  * when the active one closes"), so it is kept where a unit test can reach it.
  */
-import { DEFAULT_SESSION_ICON, isSessionColor } from "./session-appearance";
+import { DEFAULT_SESSION_ICON, sessionColor } from "./session-appearance";
 
 export interface SessionEntry {
   id: string;
   name: string;
   /** Lucide icon shown in the strip. Always set; defaults to the shell glyph. */
   icon: string;
-  /** Palette id tinting the icon, or undefined for the theme's own colour. */
+  /** Palette id or custom `#rrggbb` tinting the icon, or undefined for the theme's own colour. */
   color?: string;
 }
 
@@ -47,11 +47,12 @@ export class SessionList {
   }
 
   add(baseName: string, color?: string): SessionEntry {
+    const tint = sessionColor(color);
     const entry: SessionEntry = {
       id: `t${this.nextId++}`,
       name: this.freeName(baseName),
       icon: DEFAULT_SESSION_ICON,
-      ...(isSessionColor(color) ? { color } : {}),
+      ...(tint === undefined ? {} : { color: tint }),
     };
     this.entries.push(entry);
     this.active = entry.id;
@@ -120,14 +121,15 @@ export class SessionList {
   }
 
   /**
-   * Tints a session's icon. Anything outside the palette — including the
-   * explicit "no colour" of a reset — clears the tint instead of storing a
-   * value the stylesheet has no class for.
+   * Tints a session's icon, with a palette colour or a custom `#rrggbb` one,
+   * which is stored normalised. Anything else — including the explicit "no
+   * colour" of a reset — clears the tint instead of storing a value the
+   * stylesheet cannot paint.
    */
   setColor(id: string, color: string | undefined): boolean {
     const entry = this.entry(id);
     if (!entry) return false;
-    const next = isSessionColor(color) ? color : undefined;
+    const next = sessionColor(color);
     if (entry.color === next) return false;
     if (next === undefined) delete entry.color;
     else entry.color = next;

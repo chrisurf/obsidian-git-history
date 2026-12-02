@@ -27,12 +27,46 @@ export const BUY_ME_A_COFFEE_IMAGE_URL =
   "https://raw.githubusercontent.com/chrisurf/obsidian-git-history/main/docs/screenshots/buymeacoffee.png";
 
 /**
- * Markdown rendered inside the modal. It leads with the newest work — auto-pull
- * and the terminal — and then sums up what the plugin does, so a first-time
+ * Markdown rendered inside the modal. It leads with the newest work — the
+ * branch switcher, old versions of a note, and the terminal's icons — and then
+ * sums up what the plugin does, so a first-time
  * reader and someone upgrading from an early version both come away knowing
  * where to click.
  */
-export const WHATS_NEW = `## ⬇️ Pull on its own
+export const WHATS_NEW = `## 🔀 Switch branches from the status bar
+
+Click the branch name at the bottom of the window. Your branches are listed
+with the ones you used last at the top, and the remote branches you have no
+copy of yet below them.
+
+- **Type to filter**, Enter to switch.
+- **Type a new name** and press Enter to create that branch — or start it from
+  another one with **Create new branch from…**
+- **Pick a remote branch** and you get a local one that tracks it.
+
+## 📜 A note as it was
+
+**Open file at this commit** shows a note exactly as it was back then —
+rendered like any note, read-only, with the raw Markdown one click away. It is
+in the file history and next to every file in a commit.
+
+## 🎨 Every icon, any colour
+
+A terminal session's icon can now be any of the nearly 2,000 icons Obsidian
+has: scroll through them all, or search by name. Its colour can be any colour
+too, picked with the new colour picker or typed as a hex value.
+
+## 🧹 Smaller fixes
+
+- A **new note** you never committed can be undone with the arrow next to it,
+  like any other change. Since that deletes it, you are asked first, and the
+  note goes to the trash.
+- The **columns of the commit graph** can be made wider or narrower by
+  dragging the edge of their heading.
+- **Amend** without a new message keeps the old one, and fetching, pulling and
+  pushing handle more unusual setups without an error.
+
+## ⬇️ Pull on its own
 
 Turn on **Auto-pull** next to Auto-fetch, and the vault takes in new commits
 from the remote as soon as the background check finds them. It only ever
@@ -48,8 +82,8 @@ vault's folder with your own login shell, prompt and aliases.
 - **Several sessions**, side by side. Closing the panel no longer ends them: a
   build keeps running, and its scrollback is there when you come back.
 - **Tell them apart.** Right-click a session and pick **Change icon and
-  colour** — forty icons grouped by what a session is for, eight colours that
-  follow your theme. Drag the icons to reorder them.
+  colour** — suggestions first, then every icon Obsidian has, and any colour
+  you like. Drag the icons to reorder them.
 - **Find** with \`Cmd/Ctrl+F\` while you are in it: a match counter, Enter and
   Shift+Enter to walk through the matches, match case and regular expressions,
   Escape to go back to the shell.

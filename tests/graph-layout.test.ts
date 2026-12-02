@@ -99,6 +99,38 @@ describe("computeGraphLayout", () => {
     const { nodes, edges } = computeGraphLayout(commits);
 
     expect(nodes).toHaveLength(2);
-    expect(edges.every((e) => e.toRow < commits.length)).toBe(true);
+    expect(edges.every((e) => e.toRow <= commits.length)).toBe(true);
+  });
+
+  it("runs the edge to an unloaded parent off the bottom of the list", () => {
+    // b's second parent is older than the loaded window; c keeps going below.
+    const commits = [commit("a", ["b"]), commit("b", ["c", "old"]), commit("c", ["d"])];
+    const { nodes, edges } = computeGraphLayout(commits);
+
+    const dangling = edges.filter((e) => e.toRow === commits.length);
+    expect(dangling.map((e) => [e.fromRow, e.toCol])).toEqual([
+      [1, 1],
+      [2, 0],
+    ]);
+    // The lane the unloaded parent holds is drawn, not left as an empty gap.
+    expect(nodes.map((n) => n.column)).toEqual([0, 0, 0]);
+  });
+
+  it("does not leave a staircase of empty lanes when parents are not listed", () => {
+    // What `git log --follow` returns: commits that touched one file, whose
+    // real parents are mostly commits that did not.
+    const commits = [commit("a", ["x"]), commit("b", ["y"]), commit("c", ["z"])];
+
+    const linear = computeGraphLayout(commits, { linear: true });
+    expect(linear.nodes.map((n) => n.column)).toEqual([0, 0, 0]);
+    expect(linear.maxColumns).toBe(1);
+    expect(linear.edges.map((e) => `${e.fromRow}->${e.toRow}`)).toEqual(["0->1", "1->2"]);
+    // The real parents are still what the nodes carry.
+    expect(linear.nodes[0].commit.parents).toEqual(["x"]);
+
+    // Without the option every commit is drawn, each with its edge off the
+    // bottom — no node without a line.
+    const plain = computeGraphLayout(commits);
+    expect(plain.edges).toHaveLength(3);
   });
 });

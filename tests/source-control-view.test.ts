@@ -1,5 +1,12 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { WorkspaceLeaf, Notice, vaultFiles, openedFiles } from "obsidian";
+import {
+  WorkspaceLeaf,
+  Notice,
+  vaultFiles,
+  openedFiles,
+  settings as rows,
+  trashed,
+} from "obsidian";
 import { SourceControlView } from "../src/views/source-control-view";
 import { RepoStore } from "../src/store/repo-store";
 import type { GitService } from "../src/git/git-service";
@@ -180,6 +187,23 @@ function findButton(root: HTMLElement, label: string): HTMLElement | null {
 /** Lets the promise chain behind a render settle before asserting on the DOM. */
 const flushAsync = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 
+/** Clicks a button of the confirmation modal opened last. */
+async function answer(label: string): Promise<void> {
+  const button = rows
+    .at(-1)
+    ?.buttons()
+    .find((b) => b.text === label);
+  if (!button) throw new Error(`no "${label}" button in the last modal`);
+  button.click();
+  await flushAsync();
+  await flushAsync();
+}
+
+/** The message of the confirmation modal opened last. */
+function lastModalText(): string {
+  return rows.at(-1)?.el.parentElement?.textContent ?? "";
+}
+
 describe("SourceControlView — Stage All", () => {
   beforeEach(() => {
     Notice.messages = [];
@@ -318,6 +342,32 @@ describe("SourceControlView — sidebar graph", () => {
     flushFrames();
 
     expect(h.view.contentEl.querySelector(".gs-sg-row-wc")).toBeNull();
+  });
+
+  const tooltipDelay = (): Promise<void> => new Promise((r) => setTimeout(r, 450));
+
+  it("drops a pending tooltip when the list is rebuilt under the pointer", async () => {
+    const h = await mountGraphTab([]);
+    const row = h.view.contentEl.querySelector(".gs-sg-row:not(.gs-sg-row-wc)") as HTMLElement;
+    row.dispatchEvent(new MouseEvent("mouseenter"));
+
+    h.store.trigger("log-changed", commits);
+    await tooltipDelay();
+    flushFrames();
+
+    expect(document.querySelector(".gs-sg-tooltip")).toBeNull();
+  });
+
+  it("drops a pending tooltip when the view closes", async () => {
+    const h = await mountGraphTab([]);
+    const row = h.view.contentEl.querySelector(".gs-sg-row:not(.gs-sg-row-wc)") as HTMLElement;
+    row.dispatchEvent(new MouseEvent("mouseenter"));
+
+    await h.view.onClose();
+    await tooltipDelay();
+    flushFrames();
+
+    expect(document.querySelector(".gs-sg-tooltip")).toBeNull();
   });
 });
 
@@ -823,6 +873,28 @@ describe("SourceControlView — a commit's file list", () => {
       },
     ]);
     expect(openedFiles).toEqual([]);
+  });
+
+  it("shows the last clicked commit when an earlier one finishes loading later", async () => {
+    const pending = new Map<string, (files: typeof commitFiles) => void>();
+    const { view } = await mount(screenshotStatus(), {}, IN_SYNC, {
+      showCommitFiles: (hash: string) =>
+        new Promise((resolve) => pending.set(hash, resolve as (f: typeof commitFiles) => void)),
+    });
+    const second = { ...commit, hash: "b".repeat(40), shortHash: "bbbbbbb", message: "Second" };
+
+    view.showCommitChanges(commit);
+    view.showCommitChanges(second);
+    pending.get(second.hash)?.([{ path: "second.md", additions: 1, deletions: 0 }]);
+    await flushAsync();
+    pending.get(commit.hash)?.(commitFiles);
+    await flushAsync();
+
+    expect(fileRows(view).map((r) => r.textContent)).toEqual([
+      expect.stringContaining("second.md"),
+    ]);
+    const list = (view as unknown as { changesTabFiles: { listEl: HTMLElement } }).changesTabFiles;
+    expect(list.listEl.isConnected, "the toolbar drives a detached list").toBe(true);
   });
 });
 
@@ -1614,8 +1686,139 @@ describe("SourceControlView — file actions", () => {
     await click(
       rowIn(view, "Changes", "moved-to.md")?.querySelector('[aria-label="Discard changes"]'),
     );
+    await answer("Discard");
 
     expect(Notice.messages.join("\n")).toContain("did not match");
+  });
+
+  it("asks before discarding a file, and leaves it alone on cancel", async () => {
+    const discarded: FileStatus[][] = [];
+    const { view } = await mount([renamed], {}, IN_SYNC, {
+      discard: async (files: FileStatus[]) => {
+        discarded.push(files);
+      },
+    });
+    const button = (): Element | null | undefined =>
+      rowIn(view, "Changes", "moved-to.md")?.querySelector('[aria-label="Discard changes"]');
+
+    await click(button());
+    expect(lastModalText()).toContain('Discard changes in "moved-to.md"?');
+    await answer("Cancel");
+    expect(discarded).toEqual([]);
+
+    await click(button());
+    await answer("Discard");
+    expect(discarded).toEqual([[renamed]]);
+  });
+
+  it("asks before discarding a folder or the whole section", async () => {
+    const notes = [
+      { path: "notes/a.md", indexStatus: ".", workingStatus: "M", staged: false },
+      { path: "notes/b.md", indexStatus: ".", workingStatus: "M", staged: false },
+    ] as FileStatus[];
+    const discarded: string[][] = [];
+    const { view, calls } = await mount(notes, {}, IN_SYNC, {
+      discard: async (files: FileStatus[]) => {
+        discarded.push(files.map((f) => f.path).sort());
+      },
+    });
+
+    await click(view.contentEl.querySelector('[aria-label="Discard all in folder"]'));
+    expect(lastModalText()).toContain("2 files");
+    await answer("Cancel");
+    expect(discarded).toEqual([]);
+
+    await click(view.contentEl.querySelector('[aria-label="Discard all"]'));
+    await answer("Cancel");
+    expect(calls.discardAll).toBe(0);
+
+    await click(view.contentEl.querySelector('[aria-label="Discard all in folder"]'));
+    await answer("Discard");
+    expect(discarded).toEqual([["notes/a.md", "notes/b.md"]]);
+  });
+
+  describe("new files", () => {
+    const created = (path: string): FileStatus =>
+      ({ path, indexStatus: " ", workingStatus: "?", staged: false }) as FileStatus;
+
+    beforeEach(() => {
+      trashed.length = 0;
+      vaultFiles.clear();
+    });
+
+    it("offers to delete a new file, and moves it to the trash after asking", async () => {
+      vaultFiles.add("new.md");
+      const discarded: FileStatus[][] = [];
+      const { view } = await mount([created("new.md")], {}, IN_SYNC, {
+        discard: async (files: FileStatus[]) => {
+          discarded.push(files);
+        },
+      });
+      const button = view.contentEl.querySelector('[aria-label="Delete new file"]');
+      expect(button, "a new file has no discard button").not.toBeNull();
+
+      await click(button);
+      expect(lastModalText()).toContain('Delete new file "new.md"?');
+      await answer("Cancel");
+      expect(trashed).toEqual([]);
+
+      await click(button);
+      await answer("Delete");
+      expect(trashed).toEqual(["file:new.md"]);
+      expect(discarded, "git was asked to check out an untracked file").toEqual([]);
+    });
+
+    it("trashes a new file the vault does not index through the adapter", async () => {
+      const { view } = await mount([created(".obsidian/snippets/new.css")], {
+        fileListMode: "list",
+      });
+
+      await click(view.contentEl.querySelector('[aria-label="Delete new file"]'));
+      await answer("Delete");
+
+      expect(trashed).toEqual(["system:.obsidian/snippets/new.css"]);
+    });
+
+    it("discards the tracked files and deletes the new ones of a mixed folder", async () => {
+      vaultFiles.add("notes/new.md");
+      const discarded: string[][] = [];
+      const { view } = await mount(
+        [
+          { path: "notes/old.md", indexStatus: ".", workingStatus: "M", staged: false },
+          created("notes/new.md"),
+        ] as FileStatus[],
+        {},
+        IN_SYNC,
+        {
+          discard: async (files: FileStatus[]) => {
+            discarded.push(files.map((f) => f.path));
+          },
+        },
+      );
+
+      await click(view.contentEl.querySelector('[aria-label="Discard all in folder"]'));
+      expect(lastModalText()).toContain("1 file and delete 1 new file");
+      await answer("Discard");
+
+      expect(discarded).toEqual([["notes/old.md"]]);
+      expect(trashed).toEqual(["file:notes/new.md"]);
+    });
+
+    it("discards and deletes everything through Discard all, sparing nested repos", async () => {
+      const { view, store, calls } = await mount(screenshotStatus(), {}, IN_SYNC, {
+        discard: async () => {},
+      });
+      store.showNestedRepos = true;
+
+      await click(view.contentEl.querySelector('[aria-label="Discard all"]'));
+      await answer("Discard");
+
+      expect(calls.discardAll, "git clean would delete without the trash").toBe(0);
+      expect(trashed.sort()).toEqual([
+        "system:.obsidian/themes/GitHub Theme/manifest.json",
+        "system:.obsidian/themes/GitHub Theme/theme.css",
+      ]);
+    });
   });
 
   it("opens the diff of a rename together with the path it came from", async () => {
@@ -1634,5 +1837,87 @@ describe("SourceControlView — file actions", () => {
         renamedFrom: "moved.md",
       },
     ]);
+  });
+});
+
+describe("SourceControlView — folded sections", () => {
+  it("keeps a folded section folded when the status changes", async () => {
+    const files = [
+      { path: "a.md", indexStatus: ".", workingStatus: "M", staged: false },
+    ] as FileStatus[];
+    const { view, store } = await mount(files);
+    const header = (): HTMLElement =>
+      view.contentEl.querySelector(".gs-sc-section-header") as HTMLElement;
+    const tree = (): HTMLElement => view.contentEl.querySelector(".gs-sc-tree") as HTMLElement;
+
+    header().dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(tree().hasClass("gs-hidden")).toBe(true);
+
+    store.trigger("status-changed", store.status);
+    expect(tree().hasClass("gs-hidden"), "the section opened again on re-render").toBe(true);
+
+    header().dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(tree().hasClass("gs-hidden")).toBe(false);
+  });
+});
+
+describe("SourceControlView — commit and push", () => {
+  beforeEach(() => {
+    Notice.messages = [];
+  });
+
+  it("reports a failed push as a push failure and still refreshes", async () => {
+    const commits: string[] = [];
+    const { view, calls } = await mount(
+      [{ path: "a.md", indexStatus: "M", workingStatus: ".", staged: true }] as FileStatus[],
+      {},
+      IN_SYNC,
+      {
+        commit: async (msg: string) => {
+          commits.push(msg);
+        },
+        push: async () => {
+          throw new Error("rejected: non-fast-forward");
+        },
+      },
+    );
+    const input = view.contentEl.querySelector(".gs-commit-input") as HTMLInputElement;
+    input.value = "message";
+    const refreshes = calls.status;
+
+    await (view as unknown as { doCommit(p: boolean): Promise<void> }).doCommit(true);
+
+    expect(commits).toEqual(["message"]);
+    expect(Notice.messages).toContain("Committed");
+    expect(Notice.messages.join("\n")).toContain("Push failed: rejected");
+    expect(input.value, "the message of a commit that was made is gone").toBe("");
+    expect(calls.status).toBeGreaterThan(refreshes);
+  });
+
+  it("keeps the previous message when amending with an empty message box", async () => {
+    const amends: { msg: string; opts: unknown }[] = [];
+    const { view } = await mount([], {}, IN_SYNC, {
+      commit: async (msg: string, opts: unknown) => {
+        amends.push({ msg, opts });
+      },
+    });
+
+    await (view as unknown as { doAmend(): Promise<void> }).doAmend();
+
+    expect(amends).toEqual([{ msg: "", opts: { amend: true, noEdit: true } }]);
+  });
+
+  it("amends with the typed message when there is one", async () => {
+    const amends: string[] = [];
+    const { view } = await mount([], {}, IN_SYNC, {
+      commit: async (msg: string) => {
+        amends.push(msg);
+      },
+    });
+    (view.contentEl.querySelector(".gs-commit-input") as HTMLInputElement).value = "New";
+
+    await (view as unknown as { doAmend(): Promise<void> }).doAmend();
+
+    expect(amends).toEqual(["New"]);
   });
 });

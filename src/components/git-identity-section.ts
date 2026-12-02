@@ -158,8 +158,14 @@ export class GitIdentitySection {
     if (!row) return;
 
     const field = this.identity[name];
+    // A row someone is typing into keeps what they typed. Saving one field
+    // reads the whole identity back, and repainting the other one with git's
+    // value wiped an edit there that had not been written yet. Its own blur
+    // writes it, measured against the fresh `saved`.
+    const editing =
+      activeDocument.activeElement === row.input.inputEl || row.input.getValue() !== row.saved;
     row.saved = field.value;
-    row.input.setValue(field.value);
+    if (!editing) row.input.setValue(field.value);
 
     // Nothing to write to, so nothing to type into. Creating the repository
     // is the panel's job, and it offers that there.
@@ -213,6 +219,9 @@ export class GitIdentitySection {
       return;
     }
 
+    // Written, so no longer an edit in progress: the read-back below may show
+    // what git now uses for it, which is not always what was typed.
+    row.saved = row.input.getValue();
     await this.load();
   }
 }

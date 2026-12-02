@@ -24,6 +24,8 @@ const NOT_EXPOSED: (keyof GitHistorySettings)[] = [
   // Written when the identity prompt is waved away, and asked again from the
   // failed commit rather than from a row of its own.
   "identityPromptDismissed",
+  // Set by dragging the graph's column edges, reset by double-clicking one.
+  "graphColumnWidths",
 ];
 
 describe("the settings list", () => {

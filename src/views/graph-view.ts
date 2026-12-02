@@ -2,6 +2,12 @@ import { ItemView, WorkspaceLeaf, setIcon, Menu, Notice } from "obsidian";
 import { GRAPH_VIEW_TYPE, CommitInfo, CommitStats, GraphNode, GraphEdge } from "../types";
 import { RepoStore } from "../store/repo-store";
 import { GitService } from "../git/git-service";
+import {
+  COLUMNS,
+  clampColumnWidth,
+  columnCssProps,
+  type ResizableColumn,
+} from "../utils/column-widths";
 import { computeGraphLayout, formatRelativeDate } from "../utils/graph-layout";
 import type GitHistoryPlugin from "../main";
 import { asVoid } from "../utils/async";
@@ -20,7 +26,6 @@ const COL_WIDTH = 14;
 const GRAPH_COL_MIN_WIDTH = 60;
 const NODE_RADIUS = 4;
 const OVERSCAN = 15;
-const SVG_NS = "http://www.w3.org/2000/svg";
 /** Rows per edge bucket — keeps edge lookup proportional to the viewport, not the graph. */
 const EDGE_CHUNK = 64;
 /** First paint renders this many commits, the full set follows in the background. */
@@ -38,6 +43,9 @@ interface RowHandle {
   hashCell: HTMLElement;
   commit: CommitInfo | null;
   key: string;
+  /** Visual row the handle is mounted at. Its pixel position cannot stand in
+      for this: below an open card, every row sits a card's height lower. */
+  visRow: number;
 }
 
 /** An edge with its row positions already resolved, ready to draw. */
@@ -86,10 +94,16 @@ export class GraphView extends ItemView {
   /** When set, the log is restricted to one file's history (`git log --follow`). */
   private pathFilter: string | null = null;
   private pathChipEl: HTMLElement | null = null;
+  /** The file history while `pathFilter` is set; the store's log is not touched. */
+  private pathCommits: CommitInfo[] | null = null;
+  /** Bumped per log request, so a slower, older answer cannot overwrite a newer one. */
+  private logRequest = 0;
   private filteredIndices: number[] | null = null;
   private hasWorkingChanges = false;
   private tooltipEl: HTMLElement | null = null;
   private tooltipTimeout: number | null = null;
+  /** The row the shown or pending tooltip belongs to. */
+  private tooltipAnchor: HTMLElement | null = null;
   private renderHandle: number | null = null;
   /** Lazily resolved stats for commits git omits from --shortstat (merges, empty commits). */
   private statsFallback = new Map<string, CommitStats>();
@@ -165,7 +179,12 @@ export class GraphView extends ItemView {
     this.popupEl = inner.createDiv("gs-commit-popup");
     this.popupEl.addClass("gs-hidden");
 
-    this.registerEvent(this.store.on("log-changed", () => this.rebuildGraph()));
+    this.registerEvent(
+      this.store.on("log-changed", () => {
+        // The store's log is not what a file history shows.
+        if (!this.pathFilter) this.rebuildGraph();
+      }),
+    );
     this.registerEvent(
       this.store.on("status-changed", () => {
         // The graph layout depends only on the commit list, so a status change
@@ -175,7 +194,10 @@ export class GraphView extends ItemView {
         this.hasWorkingChanges = this.pathFilter
           ? this.store.status.some((f) => f.path === this.pathFilter)
           : this.store.status.length > 0;
-        if (had !== this.hasWorkingChanges) this.updateLayout();
+        if (had !== this.hasWorkingChanges) {
+          this.syncExpandedRow();
+          this.updateLayout();
+        }
         this.scheduleRender();
       }),
     );
@@ -185,13 +207,39 @@ export class GraphView extends ItemView {
     await Promise.all([this.reloadLog(FULL_LOG_COUNT), this.store.refresh()]);
   }
 
-  /** Every log reload goes through here so the path filter is never dropped. */
-  private reloadLog(maxCount = FULL_LOG_COUNT, all = true): Promise<void> {
-    return this.store.refreshLog({
-      all: this.pathFilter ? false : all,
-      maxCount,
-      file: this.pathFilter ?? undefined,
-    });
+  /**
+   * Every log reload goes through here so the path filter is never dropped.
+   *
+   * A file's history is this view's own list, fetched straight from git. The
+   * store's log is shared with the sidebar graph, and keeping one file's
+   * history there let each side overwrite the other: a sidebar refresh put
+   * the whole log back under a chip still naming the file, and the sidebar
+   * showed one file's history while the graph was filtered.
+   */
+  private async reloadLog(maxCount = FULL_LOG_COUNT, all = true): Promise<void> {
+    // Answers arrive in any order; only the latest request may draw. A switch
+    // back to the full log has to outrank a file history still on its way.
+    const request = ++this.logRequest;
+    const path = this.pathFilter;
+    if (!path) {
+      this.pathCommits = null;
+      await this.store.refreshLog({ all, maxCount });
+      return;
+    }
+    let commits: CommitInfo[];
+    try {
+      commits = await this.git.log({ maxCount, file: path });
+    } catch {
+      commits = [];
+    }
+    if (request !== this.logRequest) return;
+    this.pathCommits = commits;
+    this.rebuildGraph();
+  }
+
+  /** The commits the graph shows: one file's history, or the store's log. */
+  private get shownCommits(): CommitInfo[] {
+    return this.pathFilter ? (this.pathCommits ?? []) : this.store.commits;
   }
 
   /**
@@ -200,6 +248,7 @@ export class GraphView extends ItemView {
    */
   setPathFilter(path: string | null): void {
     this.pathFilter = path;
+    this.pathCommits = null;
     this.syncPathChip();
     void this.reloadLog();
     void this.store.refresh();
@@ -283,46 +332,143 @@ export class GraphView extends ItemView {
 
   private buildColumnHeaders(el: HTMLElement): void {
     const header = el.createDiv("gs-graph-header");
-    header.createDiv("gs-col gs-col-ref").setText("Branch / tag");
+    const ref = header.createDiv("gs-col gs-col-ref");
+    ref.setText("Branch / tag");
     header.createDiv("gs-col gs-col-graph").setText("GRAPH");
     header.createDiv("gs-col gs-col-msg").setText("Commit message");
-    header.createDiv("gs-col gs-col-author").setText("AUTHOR");
-    header.createDiv("gs-col gs-col-files"); // icon column
-    const filesIcon = header.querySelector(".gs-col-files") as HTMLElement;
-    setIcon(filesIcon, "files");
-    header.createDiv("gs-col gs-col-date"); // icon column
-    const dateIcon = header.querySelector(".gs-col-date") as HTMLElement;
-    setIcon(dateIcon, "calendar");
-    header.createDiv("gs-col gs-col-hash").setText("SHA");
+    const author = header.createDiv("gs-col gs-col-author");
+    author.setText("AUTHOR");
+    const files = header.createDiv("gs-col gs-col-files");
+    setIcon(files, "files");
+    const date = header.createDiv("gs-col gs-col-date");
+    setIcon(date, "calendar");
+    const hash = header.createDiv("gs-col gs-col-hash");
+    hash.setText("SHA");
+
+    this.contentEl.setCssProps(columnCssProps(this.plugin.settings.graphColumnWidths));
+    for (const [column, cell] of [
+      ["ref", ref],
+      ["author", author],
+      ["files", files],
+      ["date", date],
+      ["hash", hash],
+    ] as const) {
+      this.addColumnResizer(cell, column);
+    }
+  }
+
+  /**
+   * A handle on the right edge of a header cell. Dragging sets the column's
+   * CSS width for the header and every row at once; letting go saves it.
+   * Double-click goes back to the default width.
+   */
+  private addColumnResizer(cell: HTMLElement, column: ResizableColumn): void {
+    const handle = cell.createDiv("gs-col-resizer");
+    handle.setAttribute("aria-label", "Drag to resize, double-click to reset");
+    const { cssVar } = COLUMNS[column];
+
+    handle.addEventListener("pointerdown", (e: PointerEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const startX = e.clientX;
+      const startWidth = cell.getBoundingClientRect().width;
+      let width = startWidth;
+      handle.setPointerCapture(e.pointerId);
+      this.contentEl.addClass("gs-col-resizing");
+
+      const onMove = (ev: PointerEvent): void => {
+        width = clampColumnWidth(column, startWidth + ev.clientX - startX);
+        this.contentEl.setCssProps({ [cssVar]: `${width}px` });
+      };
+      const onUp = (): void => {
+        handle.removeEventListener("pointermove", onMove);
+        handle.removeEventListener("pointerup", onUp);
+        handle.removeEventListener("pointercancel", onUp);
+        this.contentEl.removeClass("gs-col-resizing");
+        if (width !== startWidth) void this.saveColumnWidth(column, width);
+      };
+      handle.addEventListener("pointermove", onMove);
+      handle.addEventListener("pointerup", onUp);
+      handle.addEventListener("pointercancel", onUp);
+    });
+
+    handle.addEventListener("click", (e) => e.stopPropagation());
+    handle.addEventListener("dblclick", (e) => {
+      e.stopPropagation();
+      this.contentEl.setCssProps({ [cssVar]: `${COLUMNS[column].initial}px` });
+      void this.saveColumnWidth(column, null);
+    });
+  }
+
+  /** Saves one column's width, or forgets it (null) so the default applies. */
+  private async saveColumnWidth(column: ResizableColumn, width: number | null): Promise<void> {
+    // A new object, not a mutation: the settings may still share the default's.
+    const widths = { ...this.plugin.settings.graphColumnWidths };
+    if (width === null) delete widths[column];
+    else widths[column] = width;
+    this.plugin.settings.graphColumnWidths = widths;
+    await this.plugin.saveSettings();
   }
 
   private applyFilter(): void {
-    if (!this.filterText) {
-      this.filteredIndices = null;
-    } else {
-      this.filteredIndices = [];
-      for (let i = 0; i < this.nodes.length; i++) {
-        const c = this.nodes[i].commit;
-        if (
-          c.message.toLowerCase().includes(this.filterText) ||
-          c.author.toLowerCase().includes(this.filterText) ||
-          c.shortHash.toLowerCase().includes(this.filterText)
-        ) {
-          this.filteredIndices.push(i);
-        }
-      }
-    }
+    this.filteredIndices = this.matchFilter();
+    this.syncExpandedRow();
     this.generation++;
     this.updateLayout();
     this.scheduleRender();
   }
 
+  /** Node indices matching the search text, or null when there is none. */
+  private matchFilter(): number[] | null {
+    if (!this.filterText) return null;
+    const matches: number[] = [];
+    for (let i = 0; i < this.nodes.length; i++) {
+      const c = this.nodes[i].commit;
+      if (
+        c.message.toLowerCase().includes(this.filterText) ||
+        c.author.toLowerCase().includes(this.filterText) ||
+        c.shortHash.toLowerCase().includes(this.filterText)
+      ) {
+        matches.push(i);
+      }
+    }
+    return matches;
+  }
+
+  /**
+   * Keeps the open card on its commit when the rows move under it.
+   *
+   * The card is anchored by visual row, and a reload, a filter or the working
+   * changes row appearing all shift which commit sits at that row — the card
+   * would then describe one commit while sitting under another. It follows
+   * the selected commit instead, and closes when that commit is no longer in
+   * the list.
+   */
+  private syncExpandedRow(): void {
+    if (this.expandedVisRow === null || !this.selectedHash) return;
+    const rows = this.getVisibleRows();
+    const index = rows.findIndex((i) => this.nodes[i]?.commit.hash === this.selectedHash);
+    if (index === -1) {
+      this.selectedHash = null;
+      this.hidePopup();
+      return;
+    }
+    this.expandedVisRow = index + this.getRowOffset();
+    if (this.popupEl) this.popupEl.style.top = this.expandedVisRow * ROW_HEIGHT + ROW_HEIGHT + "px";
+  }
+
   private rebuildGraph(): void {
-    const result = computeGraphLayout(this.store.commits);
+    // A file's history lists only the commits that touched the file, not their
+    // parents, so it is drawn as the single line it is.
+    const result = computeGraphLayout(this.shownCommits, { linear: this.pathFilter !== null });
     this.nodes = result.nodes;
     this.edges = result.edges;
     this.maxColumns = result.maxColumns;
-    this.filteredIndices = null;
+    // The search stays applied: the log is reloaded right after the view opens
+    // (a first screenful, then the rest) and on every refresh, and each of
+    // those used to bring back the full list under a search still typed in.
+    this.filteredIndices = this.matchFilter();
+    this.syncExpandedRow();
     this.generation++;
     this.updateLayout();
     this.scheduleRender();
@@ -379,9 +525,13 @@ export class GraphView extends ItemView {
     const visRowOf = new Map<number, number>();
     for (let i = 0; i < visibleRows.length; i++) visRowOf.set(visibleRows[i], i + offset);
 
+    // An edge to a parent beyond the loaded commits ends one row past the last
+    // one, so the lane visibly runs off the bottom. Under a search the rows in
+    // between are gone and there is no bottom to run to.
+    const pastEnd = this.filteredIndices ? undefined : visibleRows.length + offset;
     for (const edge of this.edges) {
       const fromVis = visRowOf.get(edge.fromRow);
-      const toVis = visRowOf.get(edge.toRow);
+      const toVis = edge.toRow >= this.nodes.length ? pastEnd : visRowOf.get(edge.toRow);
       if (fromVis === undefined || toVis === undefined) continue;
 
       const renderEdge: RenderEdge = {
@@ -440,11 +590,12 @@ export class GraphView extends ItemView {
   private takePath(index: number): SVGPathElement {
     let path = this.pathPool[index];
     if (!path) {
-      path = document.createElementNS(SVG_NS, "path");
+      // Built through the layer itself, so it belongs to the layer's document —
+      // a popout window has its own.
+      path = this.svgLayer!.createSvg("path");
       path.setAttribute("fill", "none");
       path.setAttribute("stroke-width", "2");
       this.pathPool[index] = path;
-      this.svgLayer!.appendChild(path);
     }
     path.removeClass("gs-hidden");
     return path;
@@ -453,9 +604,8 @@ export class GraphView extends ItemView {
   private takeCircle(index: number): SVGCircleElement {
     let circle = this.circlePool[index];
     if (!circle) {
-      circle = document.createElementNS(SVG_NS, "circle");
+      circle = this.svgLayer!.createSvg("circle");
       this.circlePool[index] = circle;
-      this.svgLayer!.appendChild(circle);
     }
     circle.removeClass("gs-hidden");
     return circle;
@@ -541,7 +691,7 @@ export class GraphView extends ItemView {
     }
 
     if (!this.wcRing) {
-      this.wcRing = document.createElementNS(SVG_NS, "circle");
+      this.wcRing = this.svgLayer!.createSvg("circle");
       this.wcRing.setAttribute("cx", "10");
       this.wcRing.setAttribute("cy", String(ROW_HEIGHT / 2));
       this.wcRing.setAttribute("r", String(NODE_RADIUS + 2));
@@ -549,14 +699,12 @@ export class GraphView extends ItemView {
       this.wcRing.setAttribute("stroke", "#22c55e");
       this.wcRing.setAttribute("stroke-width", "2");
       this.wcRing.setAttribute("stroke-dasharray", "3 2");
-      this.svgLayer!.appendChild(this.wcRing);
 
-      this.wcDot = document.createElementNS(SVG_NS, "circle");
+      this.wcDot = this.svgLayer!.createSvg("circle");
       this.wcDot.setAttribute("cx", "10");
       this.wcDot.setAttribute("cy", String(ROW_HEIGHT / 2));
       this.wcDot.setAttribute("r", "2");
       this.wcDot.setAttribute("fill", "#22c55e");
-      this.svgLayer!.appendChild(this.wcDot);
     }
     this.wcRing.removeClass("gs-hidden");
     this.wcDot?.removeClass("gs-hidden");
@@ -583,6 +731,8 @@ export class GraphView extends ItemView {
 
     for (const [visRow, handle] of this.mountedRows) {
       if (visRow < firstRow || visRow > endVis) {
+        // Leaving the DOM fires no mouseleave, so its tooltip goes here.
+        if (this.tooltipAnchor === handle.el) this.cancelCommitTooltip();
         handle.el.remove();
         handle.commit = null;
         handle.key = "";
@@ -605,6 +755,7 @@ export class GraphView extends ItemView {
         this.mountedRows.set(visRow, handle);
         this.tableBody.appendChild(handle.el);
       }
+      handle.visRow = visRow;
       // Recycled rows used to keep the position they were mounted at, which was
       // safe while a visual row always sat at the same y. Opening a card moves
       // everything below it, so the position is written whenever it changed —
@@ -612,6 +763,11 @@ export class GraphView extends ItemView {
       const top = this.yOf(visRow) + "px";
       if (handle.el.style.top !== top) handle.el.style.top = top;
       if (handle.key !== key) {
+        // A row rebound to another commit would otherwise keep showing the
+        // tooltip of the one it held before.
+        if (this.tooltipAnchor === handle.el && handle.commit?.hash !== commit.hash) {
+          this.cancelCommitTooltip();
+        }
         this.bindRow(handle, commit, selected);
         handle.key = key;
       }
@@ -641,27 +797,24 @@ export class GraphView extends ItemView {
       hashCell,
       commit: null,
       key: "",
+      visRow: -1,
     };
 
-    el.addEventListener("click", (e) => {
-      if (handle.commit) void this.onRowClick(e, handle.commit, el);
+    el.addEventListener("click", () => {
+      if (handle.commit) void this.onRowClick(handle.commit, handle.visRow);
     });
     el.addEventListener("contextmenu", (e) => {
       if (handle.commit) this.showCommitMenu(e, handle.commit);
     });
     el.addEventListener("mouseenter", () => {
-      if (this.tooltipTimeout !== null) window.clearTimeout(this.tooltipTimeout);
+      this.cancelCommitTooltip();
+      this.tooltipAnchor = el;
       this.tooltipTimeout = window.setTimeout(() => {
-        if (handle.commit) this.showCommitTooltip(handle.commit, el);
+        this.tooltipTimeout = null;
+        if (handle.commit && el.isConnected) this.showCommitTooltip(handle.commit, el);
       }, 400);
     });
-    el.addEventListener("mouseleave", () => {
-      if (this.tooltipTimeout !== null) {
-        window.clearTimeout(this.tooltipTimeout);
-        this.tooltipTimeout = null;
-      }
-      this.hideCommitTooltip();
-    });
+    el.addEventListener("mouseleave", () => this.cancelCommitTooltip());
 
     return handle;
   }
@@ -711,7 +864,6 @@ export class GraphView extends ItemView {
     if (!this.wcRow) {
       const el = createDiv("gs-graph-row gs-row-wc");
       el.style.height = ROW_HEIGHT + "px";
-      el.setCssStyles({ top: "0px" });
       el.createDiv("gs-cell gs-cell-ref");
       el.createDiv("gs-cell gs-cell-graph");
       el.createDiv("gs-cell gs-cell-msg").createSpan("gs-wc-label").setText("Working changes");
@@ -789,7 +941,7 @@ export class GraphView extends ItemView {
     }
   }
 
-  private async onRowClick(_e: MouseEvent, commit: CommitInfo, row: HTMLElement): Promise<void> {
+  private async onRowClick(commit: CommitInfo, visRow: number): Promise<void> {
     if (this.selectedHash === commit.hash) {
       this.selectedHash = null;
       this.hidePopup();
@@ -798,12 +950,12 @@ export class GraphView extends ItemView {
     }
 
     this.selectedHash = commit.hash;
-    this.expandedVisRow = parseInt(row.style.top || "0", 10) / ROW_HEIGHT;
-    await this.showPopup(commit, row);
+    this.expandedVisRow = visRow;
+    await this.showPopup(commit);
     void this.plugin.showCommitChangesInSidebar(commit);
   }
 
-  private async showPopup(commit: CommitInfo, _anchor: HTMLElement): Promise<void> {
+  private async showPopup(commit: CommitInfo): Promise<void> {
     if (!this.popupEl || !this.scrollEl) return;
     this.popupEl.empty();
     this.popupEl.removeClass("gs-hidden");
@@ -860,6 +1012,17 @@ export class GraphView extends ItemView {
       void navigator.clipboard.writeText(commit.hash);
       new Notice("SHA copied");
     });
+    const filePath = this.pathFilter;
+    if (filePath) {
+      const openAtBtn = actions.createEl("button", {
+        cls: "gs-popup-btn",
+        text: "Open file at this commit",
+      });
+      openAtBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        void this.plugin.openFileAtCommit(filePath, commit.hash);
+      });
+    }
     const diffBtn = actions.createEl("button", { cls: "gs-popup-btn", text: "View changes" });
     diffBtn.addEventListener(
       "click",
@@ -881,21 +1044,30 @@ export class GraphView extends ItemView {
       "click",
       asVoid(async (e) => {
         e.stopPropagation();
-        const name = await promptText(this.app, "New branch name:");
-        if (name) {
-          try {
-            await this.git.createBranch(name, commit.hash);
-            await this.store.refresh();
-            await this.reloadLog();
-            new Notice(`Branch '${name}' created`);
-          } catch (err: unknown) {
-            new Notice(`Error: ${err instanceof Error ? err.message : String(err)}`);
-          }
-        }
+        await this.createBranchAt(commit);
       }),
     );
 
     this.placeCard();
+  }
+
+  /**
+   * Creates a branch at a commit. `createBranch` is `git checkout -b`, so the
+   * worktree moves to the new branch as well — the notice says so, since a
+   * vault whose notes just changed under a message reading only "created"
+   * looks like something went wrong.
+   */
+  private async createBranchAt(commit: CommitInfo): Promise<void> {
+    const name = await promptText(this.app, "New branch name:");
+    if (!name) return;
+    try {
+      await this.git.createBranch(name, commit.hash);
+      await this.store.refresh();
+      await this.reloadLog();
+      new Notice(`Created and switched to branch '${name}'`);
+    } catch (err: unknown) {
+      new Notice(`Error: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   /**
@@ -922,6 +1094,17 @@ export class GraphView extends ItemView {
 
   private showCommitMenu(event: MouseEvent, commit: CommitInfo): void {
     const menu = new Menu();
+    // In a file's history the commit stands for a version of that file.
+    const path = this.pathFilter;
+    if (path) {
+      menu.addItem((i) =>
+        i
+          .setTitle("Open file at this commit")
+          .setIcon("history")
+          .onClick(() => this.plugin.openFileAtCommit(path, commit.hash)),
+      );
+      menu.addSeparator();
+    }
     menu.addItem((i) =>
       i
         .setTitle("Copy SHA")
@@ -936,19 +1119,7 @@ export class GraphView extends ItemView {
       i
         .setTitle("Create branch here...")
         .setIcon("git-branch-plus")
-        .onClick(async () => {
-          const name = await promptText(this.app, "New branch name:");
-          if (name) {
-            try {
-              await this.git.createBranch(name, commit.hash);
-              await this.store.refresh();
-              await this.reloadLog();
-              new Notice(`Branch '${name}' created`);
-            } catch (e: unknown) {
-              new Notice(`Error: ${e instanceof Error ? e.message : String(e)}`);
-            }
-          }
-        }),
+        .onClick(() => this.createBranchAt(commit)),
     );
     menu.addItem((i) =>
       i
@@ -1071,17 +1242,19 @@ export class GraphView extends ItemView {
       body.appendChild(this.el("div", "gs-sg-tip-msg-body", commit.body));
     }
 
-    document.body.appendChild(tip);
+    // Into the window the row is in: in a popout, the main window's body is
+    // somewhere else entirely.
+    anchor.doc.body.appendChild(tip);
     this.tooltipEl = tip;
 
-    window.requestAnimationFrame(() => {
+    const win = anchor.win;
+    win.requestAnimationFrame(() => {
       const rect = anchor.getBoundingClientRect();
       const tipRect = tip.getBoundingClientRect();
       let top = rect.top - tipRect.height - 6;
       if (top < 8) top = rect.bottom + 6;
       let left = rect.left + 20;
-      if (left + tipRect.width > window.innerWidth - 8)
-        left = window.innerWidth - tipRect.width - 8;
+      if (left + tipRect.width > win.innerWidth - 8) left = win.innerWidth - tipRect.width - 8;
       tip.style.top = top + "px";
       tip.style.left = left + "px";
       tip.addClass("gs-tooltip-visible");
@@ -1126,15 +1299,22 @@ export class GraphView extends ItemView {
     }
   }
 
-  async onClose(): Promise<void> {
-    if (this.renderHandle !== null) {
-      cancelAnimationFrame(this.renderHandle);
-      this.renderHandle = null;
-    }
+  /** Drops the tooltip that is shown and the one that is about to be. */
+  private cancelCommitTooltip(): void {
     if (this.tooltipTimeout !== null) {
       window.clearTimeout(this.tooltipTimeout);
       this.tooltipTimeout = null;
     }
+    this.tooltipAnchor = null;
+    this.hideCommitTooltip();
+  }
+
+  async onClose(): Promise<void> {
+    if (this.renderHandle !== null) {
+      window.cancelAnimationFrame(this.renderHandle);
+      this.renderHandle = null;
+    }
+    this.cancelCommitTooltip();
     this.mountedRows.clear();
     this.rowPool = [];
     this.wcRow = null;

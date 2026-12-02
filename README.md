@@ -60,6 +60,9 @@ Your changed notes, grouped and ready to commit.
 - See at a glance which notes changed, and by how much
 - Click a changed note to open it; its diff is one button or right-click away
 - Stage individual notes, whole folders, or everything at once
+- Undo the changes to a note with the arrow next to it — for a note that is
+  new and was never committed, that means deleting it, so it asks first and
+  moves the note to the trash
 - Open or close a folder and everything under it in one click, at any depth
 - Commit with a message, amend the last one, or commit and push in one step
 - One main button that does what the vault needs next: **Commit** while notes
@@ -69,8 +72,29 @@ Your changed notes, grouped and ready to commit.
 - Keep up with other computers on its own: **Auto-fetch** checks the remote in
   the background, and **Auto-pull** takes in what it finds — only as a
   fast-forward, and only while nothing of yours is uncommitted or unpushed
-- Switch or create branches
 - Refreshes itself when you edit notes or come back to the window
+
+### 🔀 Branch switcher
+
+Click the branch name in the status bar to switch branches without leaving
+your note.
+
+<p align="center">
+  <img src="docs/screenshots/branch-switcher.png" alt="Branch switcher opened from the status bar" width="100%" />
+</p>
+
+- Local branches first, the ones you worked on most recently at the top, then
+  the remote branches you have no local copy of yet
+- Type to filter: the letters that match are highlighted, and Enter switches
+  to the branch at the top
+- Type a name that does not exist and press Enter to create the branch and
+  switch to it — or start it from any other branch with
+  **Create new branch from…**
+- Pick a remote branch and you get a local branch that tracks it
+- Shows for each branch what it tracks, how far it is ahead or behind, and when
+  it last changed
+- If a switch would overwrite uncommitted changes, it says so in plain words
+  instead of passing on Git's message
 
 ### 🌳 Commit graph
 
@@ -82,6 +106,8 @@ The history of your vault as a timeline.
 - Read a commit's files as a folder tree or a flat list, with the same folding
   controls as the changes list
 - Search by message, author, or commit ID
+- Drag the edge of a column heading to make it wider or narrower; double-click
+  the edge to go back to the default. The widths are remembered
 
 A compact version lives in the sidebar, so you can glance at recent commits
 without leaving what you were doing.
@@ -91,6 +117,25 @@ without leaving what you were doing.
 Pick any note and see only the commits that touched it — including the ones from
 before you renamed it. Available from the command palette and from the
 right-click menu in the source control panel.
+
+<p align="center">
+  <img src="docs/screenshots/file-history.png" alt="History of one note in the commit graph" width="100%" />
+</p>
+
+### 📜 A note as it was
+
+Open any note exactly as it was at an earlier commit: **Open file at this
+commit** in the file history, or the history icon next to a file in a commit.
+
+<p align="center">
+  <img src="docs/screenshots/file-at-commit.png" alt="A note shown as it was at an earlier commit" width="100%" />
+</p>
+
+- Read-only, so the old version cannot be changed by accident
+- Rendered like any other note — headings, tables, callouts, tasks — with a
+  button to see the raw Markdown instead
+- One click to the changes made in that commit, or to the note as it is today
+- Notes that were renamed or deleted later still open, with a hint saying so
 
 ### 🔍 Diff viewer
 
@@ -122,9 +167,10 @@ vault's folder — for the occasional command that has no button.
   and the shell keeps running, with its scrollback, until you open it again. A
   shell that exits stays in the list, greyed, with its last output readable
 - Give each session its own icon and colour from its right-click menu, so a row
-  of identical shell icons stays readable. The icons are grouped by what the
-  session is for — shells and pipelines, mail and meetings, documents and
-  spreadsheets, presenting and recording, the business and the trip
+  of identical shell icons stays readable. A short list of suggestions comes
+  first, then every icon Obsidian has — nearly 2,000 — to scroll through or
+  search by name. For the colour, pick one of eight or choose any colour with
+  the colour picker or as a hex value
 - **Find in the terminal** with `Cmd/Ctrl+F`: a bar over the session with a
   match counter, Enter and Shift+Enter to step through the matches, toggles for
   match case and regular expressions, and Escape to get back to the shell.
@@ -136,6 +182,10 @@ vault's folder — for the occasional command that has no button.
   and the like — instead of the stand-ins macOS hands to apps, and falls back
   to a second way of opening the shell if the first one does not work
 - Desktop only, like the rest of the plugin
+
+<p align="center">
+  <img src="docs/screenshots/terminal-appearance.png" alt="Choosing an icon and a colour for a terminal session" width="100%" />
+</p>
 
 If a shell does not start, the panel says which program it tried to use and
 what that program printed, with a **Try again** button next to it. The
@@ -162,6 +212,7 @@ Available from Obsidian's command palette (`Ctrl/Cmd + P`).
 | --- | --- |
 | Open source control | Opens the sidebar panel |
 | Open Git graph | Opens the full history timeline |
+| Switch branch… | Switches to another branch or creates a new one. Also a click on the branch name in the status bar |
 | Commit | Jumps to the panel to write a commit |
 | Push | Uploads your commits |
 | Pull | Downloads commits made elsewhere |
