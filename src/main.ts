@@ -25,6 +25,7 @@ import { isComplete, isMissingIdentityError } from "./git/git-identity";
 import { GitHistorySettingTab } from "./settings";
 import { asVoid } from "./utils/async";
 import { canAutoPull } from "./store/auto-pull";
+import { AutoFetchTimer } from "./store/auto-fetch";
 import { ExecEnvironment } from "./utils/exec-env";
 import { resolveTemplate } from "./utils/template";
 import { shouldShowWhatsNew } from "./utils/whats-new";
@@ -39,7 +40,10 @@ export default class GitHistoryPlugin extends Plugin {
   store!: RepoStore;
   terminals!: TerminalSessionManager;
   private statusBar: StatusBarController | null = null;
-  private refreshTimer: number | null = null;
+  private autoFetch = new AutoFetchTimer(() => this.autoFetchTick());
+  /** Set once the vault is a repository, so a settings change may start auto-fetch. */
+  private autoFetchArmed = false;
+  private refreshTriggersRegistered = false;
   /** Last auto-pull failure shown, so a persistent one is not repeated every tick. */
   private lastAutoPullError: string | null = null;
   private debounceTimer: number | null = null;
@@ -540,22 +544,33 @@ export default class GitHistoryPlugin extends Plugin {
     if (hadPanel) await view?.newSession();
   }
 
-  private setupAutoRefresh(): void {
-    if (this.settings.autoFetchEnabled && this.settings.autoFetchInterval > 0) {
-      this.refreshTimer = window.setInterval(
-        asVoid(async () => {
-          try {
-            await this.store.runTask("Auto-fetching", () => this.git.fetch());
-            await this.store.refresh();
-          } catch {
-            // silent fail for auto-fetch
-            return;
-          }
-          await this.autoPull();
-        }),
-        this.settings.autoFetchInterval * 1000,
-      );
+  /**
+   * Starts auto-fetch for the current settings, replacing whatever ran before.
+   *
+   * Called on load, after a repository was created, and whenever the
+   * auto-fetch settings change — those used to take effect only after a
+   * restart. Only once the vault is known to be a repository: before that a
+   * fetch has nothing to fetch into.
+   */
+  setupAutoRefresh(): void {
+    this.autoFetchArmed = true;
+    this.autoFetch.start(this.settings.autoFetchEnabled, this.settings.autoFetchInterval);
+  }
+
+  /** Applies changed auto-fetch settings, if auto-fetch applies at all yet. */
+  autoFetchSettingsChanged(): void {
+    if (this.autoFetchArmed) this.setupAutoRefresh();
+  }
+
+  private async autoFetchTick(): Promise<void> {
+    try {
+      await this.store.runTask("Auto-fetching", () => this.git.fetch());
+      await this.store.refresh();
+    } catch {
+      // silent fail for auto-fetch
+      return;
     }
+    await this.autoPull();
   }
 
   /**
@@ -610,6 +625,11 @@ export default class GitHistoryPlugin extends Plugin {
    * button — and the plugin no longer reaches into the filesystem at all.
    */
   private registerRefreshTriggers(): void {
+    // Once only: "Initialize Git repository" on a vault that already was one
+    // comes through here again, and every second registration doubled the
+    // refreshes each edit set off.
+    if (this.refreshTriggersRegistered) return;
+    this.refreshTriggersRegistered = true;
     this.registerEvent(this.app.vault.on("modify", () => this.debouncedRefresh()));
     this.registerEvent(this.app.vault.on("create", () => this.debouncedRefresh()));
     this.registerEvent(this.app.vault.on("delete", () => this.debouncedRefresh()));
@@ -656,7 +676,7 @@ export default class GitHistoryPlugin extends Plugin {
   }
 
   onunload(): void {
-    if (this.refreshTimer) window.clearInterval(this.refreshTimer);
+    this.autoFetch.stop();
     if (this.debounceTimer) window.clearTimeout(this.debounceTimer);
     this.statusBar?.destroy();
     // The only place that ends a shell without the user asking: once the plugin

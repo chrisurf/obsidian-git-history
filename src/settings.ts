@@ -461,6 +461,10 @@ export class GitHistorySettingTab extends PluginSettingTab {
       this.plugin.refreshFileLists();
     }
     await this.plugin.saveSettings();
+    // The timer is set up from these two, and it is running already.
+    if (key === "autoFetchEnabled" || key === "autoFetchInterval") {
+      this.plugin.autoFetchSettingsChanged();
+    }
     // A setting another row is greyed out by changes what that row may do, and
     // nothing re-evaluates `disabled` on its own.
     if (SETTING_GROUPS.some((g) => g.rows.some((r) => r.enabledBy === key))) this.redraw();
