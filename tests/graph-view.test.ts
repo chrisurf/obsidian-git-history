@@ -74,6 +74,8 @@ async function mount(status: FileStatus[] = []): Promise<Harness> {
     git,
     openSourceControlView: () => {},
     showCommitChangesInSidebar: () => {},
+    settings: { graphColumnWidths: {} },
+    saveSettings: async () => {},
     openDiff: () => {},
   };
 
@@ -234,6 +236,8 @@ describe("GraphView row virtualization", () => {
       git,
       openSourceControlView: () => {},
       showCommitChangesInSidebar: () => {},
+      settings: { graphColumnWidths: {} },
+      saveSettings: async () => {},
       openDiff: () => {},
     } as never);
 
@@ -734,5 +738,40 @@ describe("GraphView — expanding a commit pushes the list down", () => {
 
     expect(readRows(h.tbody).map((r) => r.top)).toEqual(before);
     expect(card(h).classList.contains("gs-hidden")).toBe(true);
+  });
+});
+
+describe("GraphView column resizing", () => {
+  function settingsOf(view: unknown): { graphColumnWidths: Record<string, number> } {
+    return (view as { plugin: { settings: { graphColumnWidths: Record<string, number> } } }).plugin
+      .settings;
+  }
+
+  it("widens a column by the distance dragged and remembers it", async () => {
+    const { view } = await mount();
+    const cell = view.contentEl.querySelector(".gs-col-author") as HTMLElement;
+    cell.getBoundingClientRect = () => ({ width: 100 }) as DOMRect;
+    const handle = cell.querySelector(".gs-col-resizer") as HTMLElement;
+    handle.setPointerCapture = () => {};
+    const at = (type: string, x: number) =>
+      new PointerEvent(type, { clientX: x, pointerId: 1, bubbles: true });
+
+    handle.dispatchEvent(at("pointerdown", 500));
+    handle.dispatchEvent(at("pointermove", 560));
+    handle.dispatchEvent(at("pointerup", 560));
+
+    expect(view.contentEl.style.getPropertyValue("--gs-author-col-width")).toBe("160px");
+    expect(settingsOf(view).graphColumnWidths).toEqual({ author: 160 });
+  });
+
+  it("goes back to the default width on a double-click", async () => {
+    const { view } = await mount();
+    settingsOf(view).graphColumnWidths = { author: 200, hash: 90 };
+    const handle = view.contentEl.querySelector(".gs-col-author .gs-col-resizer") as HTMLElement;
+
+    handle.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+
+    expect(view.contentEl.style.getPropertyValue("--gs-author-col-width")).toBe("100px");
+    expect(settingsOf(view).graphColumnWidths).toEqual({ hash: 90 });
   });
 });

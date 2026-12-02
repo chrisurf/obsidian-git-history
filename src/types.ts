@@ -158,6 +158,8 @@ export interface GitHistorySettings {
    */
   autoPullEnabled: boolean;
   diffViewMode: "side-by-side" | "inline";
+  /** Column widths of the graph table the user dragged, in pixels, by column key. */
+  graphColumnWidths: Record<string, number>;
   /**
    * Hide files Obsidian has no viewer for from a commit's file list. On by
    * default: a commit's list is for getting to a note, and rows that cannot be
@@ -225,6 +227,7 @@ export const DEFAULT_SETTINGS: GitHistorySettings = {
   autoFetchInterval: 300,
   autoPullEnabled: false,
   diffViewMode: "side-by-side",
+  graphColumnWidths: {},
   onlySupportedFileTypes: true,
   showStatusBar: true,
   fileListMode: "tree",

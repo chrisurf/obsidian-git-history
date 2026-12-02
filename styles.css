@@ -23,6 +23,10 @@
   --gs-mono: var(--font-monospace);
   --gs-graph-col-width: 60px;
   --gs-ref-col-width: 140px;
+  --gs-author-col-width: 100px;
+  --gs-files-col-width: 50px;
+  --gs-date-col-width: 65px;
+  --gs-hash-col-width: 55px;
 }
 
 /* ================================================================
@@ -180,8 +184,45 @@
 }
 
 .gs-col {
+  position: relative;
   padding: 0 6px;
   flex-shrink: 0;
+}
+
+/* Drag handle on a header cell's right edge; double-click resets the width. */
+.gs-col-resizer {
+  position: absolute;
+  top: -4px;
+  right: -3px;
+  bottom: -4px;
+  width: 7px;
+  cursor: col-resize;
+  z-index: 2;
+}
+.gs-col-resizer::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 3px;
+  width: 1px;
+  background-color: var(--gs-border);
+  opacity: 0;
+  transition: opacity 0.1s;
+}
+.gs-graph-header:hover .gs-col-resizer::after {
+  opacity: 1;
+}
+.gs-col-resizer:hover::after,
+.gs-col-resizing .gs-col-resizer::after {
+  width: 2px;
+  left: 2px;
+  background-color: var(--interactive-accent);
+  opacity: 1;
+}
+.gs-col-resizing {
+  cursor: col-resize;
+  user-select: none;
 }
 .gs-col-ref {
   width: var(--gs-ref-col-width);
@@ -194,10 +235,10 @@
   min-width: 0;
 }
 .gs-col-author {
-  width: 100px;
+  width: var(--gs-author-col-width);
 }
 .gs-col-files {
-  width: 50px;
+  width: var(--gs-files-col-width);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -207,7 +248,7 @@
   height: 12px;
 }
 .gs-col-date {
-  width: 65px;
+  width: var(--gs-date-col-width);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -217,7 +258,7 @@
   height: 12px;
 }
 .gs-col-hash {
-  width: 55px;
+  width: var(--gs-hash-col-width);
   font-family: var(--gs-mono);
 }
 
@@ -306,12 +347,12 @@
   text-overflow: ellipsis;
 }
 .gs-cell-author {
-  width: 100px;
+  width: var(--gs-author-col-width);
   color: var(--gs-text-muted);
   font-size: 12px;
 }
 .gs-cell-files {
-  width: 50px;
+  width: var(--gs-files-col-width);
   display: flex;
   align-items: center;
   gap: 3px;
@@ -319,12 +360,12 @@
   font-size: 12px;
 }
 .gs-cell-date {
-  width: 65px;
+  width: var(--gs-date-col-width);
   color: var(--gs-text-faint);
   font-size: 12px;
 }
 .gs-cell-hash {
-  width: 55px;
+  width: var(--gs-hash-col-width);
   font-family: var(--gs-mono);
   color: var(--gs-text-faint);
   font-size: 11px;

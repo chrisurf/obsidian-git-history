@@ -2,6 +2,12 @@ import { ItemView, WorkspaceLeaf, setIcon, Menu, Notice } from "obsidian";
 import { GRAPH_VIEW_TYPE, CommitInfo, CommitStats, GraphNode, GraphEdge } from "../types";
 import { RepoStore } from "../store/repo-store";
 import { GitService } from "../git/git-service";
+import {
+  COLUMNS,
+  clampColumnWidth,
+  columnCssProps,
+  type ResizableColumn,
+} from "../utils/column-widths";
 import { computeGraphLayout, formatRelativeDate } from "../utils/graph-layout";
 import type GitHistoryPlugin from "../main";
 import { asVoid } from "../utils/async";
@@ -326,17 +332,82 @@ export class GraphView extends ItemView {
 
   private buildColumnHeaders(el: HTMLElement): void {
     const header = el.createDiv("gs-graph-header");
-    header.createDiv("gs-col gs-col-ref").setText("Branch / tag");
+    const ref = header.createDiv("gs-col gs-col-ref");
+    ref.setText("Branch / tag");
     header.createDiv("gs-col gs-col-graph").setText("GRAPH");
     header.createDiv("gs-col gs-col-msg").setText("Commit message");
-    header.createDiv("gs-col gs-col-author").setText("AUTHOR");
-    header.createDiv("gs-col gs-col-files"); // icon column
-    const filesIcon = header.querySelector(".gs-col-files") as HTMLElement;
-    setIcon(filesIcon, "files");
-    header.createDiv("gs-col gs-col-date"); // icon column
-    const dateIcon = header.querySelector(".gs-col-date") as HTMLElement;
-    setIcon(dateIcon, "calendar");
-    header.createDiv("gs-col gs-col-hash").setText("SHA");
+    const author = header.createDiv("gs-col gs-col-author");
+    author.setText("AUTHOR");
+    const files = header.createDiv("gs-col gs-col-files");
+    setIcon(files, "files");
+    const date = header.createDiv("gs-col gs-col-date");
+    setIcon(date, "calendar");
+    const hash = header.createDiv("gs-col gs-col-hash");
+    hash.setText("SHA");
+
+    this.contentEl.setCssProps(columnCssProps(this.plugin.settings.graphColumnWidths));
+    for (const [column, cell] of [
+      ["ref", ref],
+      ["author", author],
+      ["files", files],
+      ["date", date],
+      ["hash", hash],
+    ] as const) {
+      this.addColumnResizer(cell, column);
+    }
+  }
+
+  /**
+   * A handle on the right edge of a header cell. Dragging sets the column's
+   * CSS width for the header and every row at once; letting go saves it.
+   * Double-click goes back to the default width.
+   */
+  private addColumnResizer(cell: HTMLElement, column: ResizableColumn): void {
+    const handle = cell.createDiv("gs-col-resizer");
+    handle.setAttribute("aria-label", "Drag to resize, double-click to reset");
+    const { cssVar } = COLUMNS[column];
+
+    handle.addEventListener("pointerdown", (e: PointerEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const startX = e.clientX;
+      const startWidth = cell.getBoundingClientRect().width;
+      let width = startWidth;
+      handle.setPointerCapture(e.pointerId);
+      this.contentEl.addClass("gs-col-resizing");
+
+      const onMove = (ev: PointerEvent): void => {
+        width = clampColumnWidth(column, startWidth + ev.clientX - startX);
+        this.contentEl.setCssProps({ [cssVar]: `${width}px` });
+      };
+      const onUp = (): void => {
+        handle.removeEventListener("pointermove", onMove);
+        handle.removeEventListener("pointerup", onUp);
+        handle.removeEventListener("pointercancel", onUp);
+        this.contentEl.removeClass("gs-col-resizing");
+        if (width !== startWidth) void this.saveColumnWidth(column, width);
+      };
+      handle.addEventListener("pointermove", onMove);
+      handle.addEventListener("pointerup", onUp);
+      handle.addEventListener("pointercancel", onUp);
+    });
+
+    handle.addEventListener("click", (e) => e.stopPropagation());
+    handle.addEventListener("dblclick", (e) => {
+      e.stopPropagation();
+      this.contentEl.setCssProps({ [cssVar]: `${COLUMNS[column].initial}px` });
+      void this.saveColumnWidth(column, null);
+    });
+  }
+
+  /** Saves one column's width, or forgets it (null) so the default applies. */
+  private async saveColumnWidth(column: ResizableColumn, width: number | null): Promise<void> {
+    // A new object, not a mutation: the settings may still share the default's.
+    const widths = { ...this.plugin.settings.graphColumnWidths };
+    if (width === null) delete widths[column];
+    else widths[column] = width;
+    this.plugin.settings.graphColumnWidths = widths;
+    await this.plugin.saveSettings();
   }
 
   private applyFilter(): void {
