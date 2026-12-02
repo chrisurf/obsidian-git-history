@@ -74,6 +74,12 @@ export class TerminalSession {
   private handshakeTimer: number | null = null;
   private preludeSent = false;
   private errorEl: HTMLElement | null = null;
+  /**
+   * Set once and never cleared. A start that is still resolving its backend
+   * when the session is closed would otherwise go on to spawn a shell that
+   * nothing will ever end.
+   */
+  private disposed = false;
 
   constructor(
     id: string,
@@ -197,6 +203,8 @@ export class TerminalSession {
   }
 
   dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     this.stopProcess();
     this.searchAddon.dispose();
     this.clearHandshakeTimer();
@@ -217,6 +225,7 @@ export class TerminalSession {
    * repeating the one that failed.
    */
   private async start(): Promise<void> {
+    if (this.disposed) return;
     this.clearFailure();
     this.preludeSent = false;
 
@@ -224,9 +233,12 @@ export class TerminalSession {
     try {
       launch = await this.opts.launch();
     } catch (e: unknown) {
-      this.showFailure(message(e), false);
+      if (!this.disposed) this.showFailure(message(e), false);
       return;
     }
+    // Closed while the backend was being resolved: there is no one left to
+    // end a shell started now.
+    if (this.disposed) return;
     this.launch = launch;
 
     const env = {
@@ -261,6 +273,7 @@ export class TerminalSession {
 
     this.shellProcess.on("close", (code: number | null) => this.onProcessClosed(code));
     this.shellProcess.on("error", (err: Error) => {
+      if (this.disposed) return;
       if (this.awaitingHandshake()) this.showFailure(err.message, false);
       else this.writeError(`[Shell error: ${err.message}]`);
     });
@@ -271,6 +284,7 @@ export class TerminalSession {
    * announced itself.
    */
   private receive(data: Uint8Array | string): void {
+    if (this.disposed) return;
     const bytes = typeof data === "string" ? encode(data) : new Uint8Array(data);
 
     if (this.handshake && !this.handshake.ready) {
@@ -293,6 +307,7 @@ export class TerminalSession {
    * words. That is the difference the handshake exists to make.
    */
   private onProcessClosed(code: number | null): void {
+    if (this.disposed) return;
     if (this.awaitingHandshake()) {
       this.showFailure(this.handshake?.text() ?? "", false);
       return;

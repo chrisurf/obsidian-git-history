@@ -186,10 +186,22 @@ export class TerminalSessionManager extends Events {
     this.trigger("sessions-changed");
   }
 
+  /**
+   * Resolves how a session starts. A session closed in the meantime gets
+   * nothing: close() has already discarded its directory, and one written
+   * after that would be left in the temp folder for good.
+   */
   private async launchFor(id: string, shell: string): Promise<SessionLaunch> {
     const selected = await this.chooseBackend();
+    this.assertOpen(id);
     const tty = selected.spec.capabilities.tty;
-    const injection = await this.prepareStartup(id, shell);
+    let injection: StartupInjection;
+    try {
+      injection = await this.prepareStartup(id, shell);
+    } finally {
+      if (!this.sessions.has(id)) await this.discardStartupDir(id);
+    }
+    this.assertOpen(id);
     const command = shellCommand(shell, tty, injection);
     const { file, args } = selected.spec.command(selected.interpreter, command);
     return {
@@ -224,6 +236,10 @@ export class TerminalSessionManager extends Events {
       await writeFile(joinPath(dir, file.name), file.content, "utf-8");
     }
     return injection;
+  }
+
+  private assertOpen(id: string): void {
+    if (!this.sessions.has(id)) throw new Error("The terminal session was closed.");
   }
 
   private async startupDir(id: string): Promise<string> {
