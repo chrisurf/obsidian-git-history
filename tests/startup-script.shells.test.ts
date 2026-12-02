@@ -114,6 +114,36 @@ describe.skipIf(!installed("zsh"))("zsh, for real", () => {
   });
 });
 
+/**
+ * dash and ksh read $ENV, and a login shell reads .profile first — where ENV is
+ * usually set. The session starts them without -l so that cannot replace the
+ * injection, and reads the login files itself.
+ */
+for (const shell of ["dash", "ksh"]) {
+  describe.skipIf(!installed(shell))(`${shell}, for real`, () => {
+    it("loads the script, after a .profile that sets ENV itself", () => {
+      const output = run(
+        shell,
+        {
+          files: {
+            ".profile": 'GH_PROFILE=yes\nENV="$HOME/.shrc"\nexport ENV',
+            ".shrc": "GH_SHRC=yes",
+          },
+        },
+        probe("GH_MARKER", "GH_PROFILE", "GH_SHRC"),
+      );
+      expect(line(output)).toContain("GH_MARKER=loaded-ok");
+      expect(line(output)).toContain("GH_PROFILE=yes");
+      expect(line(output)).toContain("GH_SHRC=yes");
+    });
+
+    it("finds its rc file in a directory whose name a shell would expand", () => {
+      const output = run(shell, { files: {}, sessionName: "a$HOME'b" }, probe("GH_MARKER"));
+      expect(line(output)).toContain("GH_MARKER=loaded-ok");
+    });
+  });
+}
+
 describe.skipIf(!installed("bash"))("bash, for real", () => {
   /**
    * bash gives up its -l for the rcfile, so the files a login shell reads have

@@ -153,9 +153,32 @@ describe("fish", () => {
 describe("a plain posix shell", () => {
   const injection = inject("/bin/dash", SCRIPT, { ENV: "/home/me/.shrc" });
 
+  /**
+   * ENV is expanded before the shell reads it, so it names a variable rather
+   * than holding the path: a `$` in TMPDIR would otherwise be expanded away.
+   */
   it("goes in through $ENV, and keeps the one that was already there", () => {
-    expect(injection.env).toEqual({ ENV: `${DIR}/shrc`, GIT_HISTORY_ENV: "/home/me/.shrc" });
-    expect(file(injection, "shrc")).toContain('. "$GIT_HISTORY_ENV"');
+    expect(injection.env).toEqual({
+      ENV: "${GIT_HISTORY_SHRC}",
+      GIT_HISTORY_SHRC: `${DIR}/shrc`,
+      GIT_HISTORY_ENV: "/home/me/.shrc",
+    });
+    expect(file(injection, "shrc")).toContain("ENV=$GIT_HISTORY_ENV");
+    expect(file(injection, "shrc")).toContain('. "$ENV"');
+  });
+
+  /**
+   * A login shell reads .profile before $ENV, and a .profile that sets ENV
+   * would replace the injection. Without -l, the rc file reads the login files
+   * itself, before the user's ENV and the script.
+   */
+  it("gives up the login flag and reads the login files itself", () => {
+    expect(injection.login).toBe(false);
+    expect(shellCommand("/bin/dash", "mac", true, injection).args).toEqual(["-i"]);
+    const rc = file(injection, "shrc");
+    expect(rc.indexOf("/etc/profile")).toBeLessThan(rc.indexOf('"$HOME/.profile"'));
+    expect(rc.indexOf('"$HOME/.profile"')).toBeLessThan(rc.indexOf('. "$ENV"'));
+    expect(rc.trimEnd().endsWith(`. '${DIR}/startup.sh'`)).toBe(true);
   });
 });
 

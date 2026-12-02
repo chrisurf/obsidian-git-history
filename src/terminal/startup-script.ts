@@ -39,7 +39,8 @@ export interface StartupInjection {
   env: Readonly<Record<string, string>>;
   /** Arguments for the shell itself, not for the pty bridge in front of it. */
   args: readonly string[];
-  /** Whether the shell still gets its login flag. Only bash gives it up. */
+  /** Whether the shell still gets its login flag. bash and the POSIX shells
+      give it up and read the login files from their rc file instead. */
   login: boolean;
   /** Written into the shell once it is up. Only the stdin method uses it. */
   stdin: string | null;
@@ -235,29 +236,51 @@ const FISH: ShellStartup = {
  * dash, ksh and whatever `/bin/sh` is here read `$ENV` when they are
  * interactive, which is the only hook they have. A user who already points it
  * somewhere keeps that file.
+ *
+ * Like bash, the session gives up `-l` for it: a login shell reads `.profile`
+ * before `$ENV`, and a `.profile` that sets ENV itself — the usual place to do
+ * it — would replace this file without a word. So this file reads the login
+ * files itself, then whichever ENV the user ends up with, then the script.
+ *
+ * ENV is expanded by the shell before it is read, so the path cannot go into
+ * it as it is: a `$` in TMPDIR would be expanded away. ENV names a variable
+ * instead, and the path sits in that variable, where nothing expands it twice.
  */
 const POSIX: ShellStartup = {
   names: ["sh", "dash", "ash", "ksh", "ksh93", "mksh", "pdksh"],
   method: "rc",
   label: "$ENV",
   scriptFile: "startup.sh",
-  login: true,
+  login: false,
   build: (ctx) => ({
     files: [
       {
         name: "shrc",
         content: [
           header(),
-          '[ -n "$GIT_HISTORY_ENV" ] && [ -r "$GIT_HISTORY_ENV" ] && . "$GIT_HISTORY_ENV"',
-          "ENV=$GIT_HISTORY_ENV",
-          "export ENV",
-          "unset GIT_HISTORY_ENV",
+          "#",
+          "# This session starts without -l, so that a .profile setting ENV cannot",
+          "# replace this file; the login files are read here instead, in order.",
+          'if [ -n "$GIT_HISTORY_ENV" ]; then',
+          "  ENV=$GIT_HISTORY_ENV",
+          "  export ENV",
+          "else",
+          "  unset ENV",
+          "fi",
+          "unset GIT_HISTORY_ENV GIT_HISTORY_SHRC",
+          "[ -r /etc/profile ] && . /etc/profile",
+          '[ -r "$HOME/.profile" ] && . "$HOME/.profile"',
+          '[ -n "$ENV" ] && [ -r "$ENV" ] && . "$ENV"',
           `. ${shQuote(ctx.script)}`,
           "",
         ].join("\n"),
       },
     ],
-    env: { ENV: joinPath(ctx.dir, "shrc"), GIT_HISTORY_ENV: ctx.env.ENV ?? "" },
+    env: {
+      ENV: "${GIT_HISTORY_SHRC}",
+      GIT_HISTORY_SHRC: joinPath(ctx.dir, "shrc"),
+      GIT_HISTORY_ENV: ctx.env.ENV ?? "",
+    },
     args: [],
     stdin: null,
   }),
