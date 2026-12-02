@@ -20,7 +20,6 @@ const COL_WIDTH = 14;
 const GRAPH_COL_MIN_WIDTH = 60;
 const NODE_RADIUS = 4;
 const OVERSCAN = 15;
-const SVG_NS = "http://www.w3.org/2000/svg";
 /** Rows per edge bucket — keeps edge lookup proportional to the viewport, not the graph. */
 const EDGE_CHUNK = 64;
 /** First paint renders this many commits, the full set follows in the background. */
@@ -520,11 +519,12 @@ export class GraphView extends ItemView {
   private takePath(index: number): SVGPathElement {
     let path = this.pathPool[index];
     if (!path) {
-      path = document.createElementNS(SVG_NS, "path");
+      // Built through the layer itself, so it belongs to the layer's document —
+      // a popout window has its own.
+      path = this.svgLayer!.createSvg("path");
       path.setAttribute("fill", "none");
       path.setAttribute("stroke-width", "2");
       this.pathPool[index] = path;
-      this.svgLayer!.appendChild(path);
     }
     path.removeClass("gs-hidden");
     return path;
@@ -533,9 +533,8 @@ export class GraphView extends ItemView {
   private takeCircle(index: number): SVGCircleElement {
     let circle = this.circlePool[index];
     if (!circle) {
-      circle = document.createElementNS(SVG_NS, "circle");
+      circle = this.svgLayer!.createSvg("circle");
       this.circlePool[index] = circle;
-      this.svgLayer!.appendChild(circle);
     }
     circle.removeClass("gs-hidden");
     return circle;
@@ -621,7 +620,7 @@ export class GraphView extends ItemView {
     }
 
     if (!this.wcRing) {
-      this.wcRing = document.createElementNS(SVG_NS, "circle");
+      this.wcRing = this.svgLayer!.createSvg("circle");
       this.wcRing.setAttribute("cx", "10");
       this.wcRing.setAttribute("cy", String(ROW_HEIGHT / 2));
       this.wcRing.setAttribute("r", String(NODE_RADIUS + 2));
@@ -629,14 +628,12 @@ export class GraphView extends ItemView {
       this.wcRing.setAttribute("stroke", "#22c55e");
       this.wcRing.setAttribute("stroke-width", "2");
       this.wcRing.setAttribute("stroke-dasharray", "3 2");
-      this.svgLayer!.appendChild(this.wcRing);
 
-      this.wcDot = document.createElementNS(SVG_NS, "circle");
+      this.wcDot = this.svgLayer!.createSvg("circle");
       this.wcDot.setAttribute("cx", "10");
       this.wcDot.setAttribute("cy", String(ROW_HEIGHT / 2));
       this.wcDot.setAttribute("r", "2");
       this.wcDot.setAttribute("fill", "#22c55e");
-      this.svgLayer!.appendChild(this.wcDot);
     }
     this.wcRing.removeClass("gs-hidden");
     this.wcDot?.removeClass("gs-hidden");
@@ -796,7 +793,6 @@ export class GraphView extends ItemView {
     if (!this.wcRow) {
       const el = createDiv("gs-graph-row gs-row-wc");
       el.style.height = ROW_HEIGHT + "px";
-      el.setCssStyles({ top: "0px" });
       el.createDiv("gs-cell gs-cell-ref");
       el.createDiv("gs-cell gs-cell-graph");
       el.createDiv("gs-cell gs-cell-msg").createSpan("gs-wc-label").setText("Working changes");
@@ -1153,17 +1149,19 @@ export class GraphView extends ItemView {
       body.appendChild(this.el("div", "gs-sg-tip-msg-body", commit.body));
     }
 
-    document.body.appendChild(tip);
+    // Into the window the row is in: in a popout, the main window's body is
+    // somewhere else entirely.
+    anchor.doc.body.appendChild(tip);
     this.tooltipEl = tip;
 
-    window.requestAnimationFrame(() => {
+    const win = anchor.win;
+    win.requestAnimationFrame(() => {
       const rect = anchor.getBoundingClientRect();
       const tipRect = tip.getBoundingClientRect();
       let top = rect.top - tipRect.height - 6;
       if (top < 8) top = rect.bottom + 6;
       let left = rect.left + 20;
-      if (left + tipRect.width > window.innerWidth - 8)
-        left = window.innerWidth - tipRect.width - 8;
+      if (left + tipRect.width > win.innerWidth - 8) left = win.innerWidth - tipRect.width - 8;
       tip.style.top = top + "px";
       tip.style.left = left + "px";
       tip.addClass("gs-tooltip-visible");
@@ -1220,7 +1218,7 @@ export class GraphView extends ItemView {
 
   async onClose(): Promise<void> {
     if (this.renderHandle !== null) {
-      cancelAnimationFrame(this.renderHandle);
+      window.cancelAnimationFrame(this.renderHandle);
       this.renderHandle = null;
     }
     this.cancelCommitTooltip();

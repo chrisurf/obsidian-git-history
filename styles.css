@@ -269,7 +269,9 @@
   box-shadow: inset 2px 0 0 var(--gs-accent);
 }
 
+/* Always the first row: it is never recycled, so its place is fixed here. */
 .gs-row-wc {
+  top: 0;
   border-bottom: 1px solid var(--gs-border);
 }
 

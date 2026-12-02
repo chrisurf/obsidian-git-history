@@ -2214,17 +2214,19 @@ export class SourceControlView extends ItemView {
       body.appendChild(this.el("div", "gs-sg-tip-msg-body", commit.body));
     }
 
-    document.body.appendChild(tip);
+    // Into the window the row is in: in a popout, the main window's body is
+    // somewhere else entirely.
+    anchor.doc.body.appendChild(tip);
     this.tooltipEl = tip;
 
-    window.requestAnimationFrame(() => {
+    const win = anchor.win;
+    win.requestAnimationFrame(() => {
       const rect = anchor.getBoundingClientRect();
       const tipRect = tip.getBoundingClientRect();
       let top = rect.top - tipRect.height - 6;
       if (top < 8) top = rect.bottom + 6;
       let left = rect.left + 20;
-      if (left + tipRect.width > window.innerWidth - 8)
-        left = window.innerWidth - tipRect.width - 8;
+      if (left + tipRect.width > win.innerWidth - 8) left = win.innerWidth - tipRect.width - 8;
       tip.style.top = top + "px";
       tip.style.left = left + "px";
       tip.addClass("gs-tooltip-visible");
