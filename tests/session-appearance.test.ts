@@ -7,10 +7,15 @@ import {
   ICONS_PER_ROW,
   SESSION_COLORS,
   SESSION_ICONS,
+  allIcons,
   availableIcons,
   colorClass,
+  iconId,
+  isKnownIcon,
   isSessionColor,
   nextColor,
+  resolveIcon,
+  searchIcons,
 } from "../src/terminal/session-appearance";
 
 const css = readFileSync(fileURLToPath(new URL("../styles.css", import.meta.url)), "utf8");
@@ -143,5 +148,46 @@ describe("icons the running Obsidian knows", () => {
    */
   it("falls back to the pool when the registry matches nothing at all", () => {
     expect(availableIcons(["something-else-entirely"])).toEqual(SESSION_ICONS);
+  });
+});
+
+describe("the full icon library", () => {
+  const known = ["lucide-rocket", "lucide-bar-chart", "lucide-flowchart", "custom-icon", "rocket"];
+
+  it("stores Lucide icons by their bare name, and others as they are", () => {
+    expect(iconId("lucide-rocket")).toBe("rocket");
+    expect(iconId("custom-icon")).toBe("custom-icon");
+    expect(allIcons(known)).toEqual(["bar-chart", "custom-icon", "flowchart", "rocket"]);
+  });
+
+  it("finds names that contain every word typed, the closest first", () => {
+    expect(searchIcons("chart", known).matches).toEqual(["bar-chart", "flowchart"]);
+    expect(searchIcons("bar chart", known).matches).toEqual(["bar-chart"]);
+    expect(searchIcons("ROCKET", known).matches).toEqual(["rocket"]);
+    expect(searchIcons("   ", known)).toEqual({ matches: [], total: 0 });
+  });
+
+  it("caps what it hands back but counts everything that matched", () => {
+    const many = Array.from({ length: 10 }, (_, i) => `lucide-chart-${i}`);
+    const found = searchIcons("chart", many, 4);
+    expect(found.matches).toHaveLength(4);
+    expect(found.total).toBe(10);
+  });
+
+  it("accepts any icon the running Obsidian registers, not just the pool", () => {
+    expect(isKnownIcon("rocket", known)).toBe(true);
+    expect(isKnownIcon("custom-icon", known)).toBe(true);
+    expect(isKnownIcon("missing", known)).toBe(false);
+    expect(isKnownIcon("", known)).toBe(false);
+  });
+
+  it("trusts a stored icon when there is no registry to ask", () => {
+    expect(isKnownIcon("anything", [])).toBe(true);
+  });
+
+  /** A release that renames or drops an icon leaves an empty box otherwise. */
+  it("falls back to the default for an icon that disappeared", () => {
+    expect(resolveIcon("rocket", known)).toBe("rocket");
+    expect(resolveIcon("gone-in-a-later-release", known)).toBe(DEFAULT_SESSION_ICON);
   });
 });

@@ -3262,6 +3262,24 @@
   background: var(--color-pink);
 }
 
+/* Searches every icon Obsidian has; the pool below it is what shows while it
+   is empty. */
+.gs-appearance-icon-search {
+  width: 100%;
+  margin-bottom: 8px;
+}
+
+.gs-appearance-icon-label,
+.gs-appearance-icon-note {
+  padding: 0 4px;
+  font-size: var(--font-ui-smaller);
+  color: var(--gs-text-muted);
+}
+
+.gs-appearance-icon-note:empty {
+  display: none;
+}
+
 .gs-appearance-icons {
   display: grid;
   grid-template-columns: repeat(8, 1fr);

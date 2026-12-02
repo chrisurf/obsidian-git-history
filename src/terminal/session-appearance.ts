@@ -3,12 +3,14 @@
  *
  * VS Code lets a terminal tab pick any codicon and one of the eight non-bright
  * ANSI colours, which is what makes a wall of identical `>_` icons readable
- * again. The same idea, cut down to what fits a 26px strip: a curated pool
- * rather than the whole icon library, because a searchable grid of a thousand
- * glyphs is a lot of machinery for a decision that takes one glance.
+ * again. The same idea here, with the whole of Lucide behind it: Obsidian ships
+ * every Lucide icon (ISC licence) and reports them through `getIconIds()`, so
+ * any of them can mark a session without the plugin carrying a single glyph.
  *
- * What the pool is curated *for* is the work, not the tool — see the list
- * below.
+ * A grid of well over a thousand icons is not a picker, though, so the modal
+ * leads with a curated pool — most sessions are marked with one glance at it —
+ * and searches the full library by name only once something is typed. What the
+ * pool is curated *for* is the work, not the tool — see the list below.
  *
  * Pure data, no DOM — the view turns it into elements, the modal into a grid.
  */
@@ -136,6 +138,85 @@ export function nextColor(used: readonly (string | undefined)[]): string {
   const free = SESSION_COLORS.find((c) => !taken.has(c.id));
   if (free) return free.id;
   return SESSION_COLORS[used.length % SESSION_COLORS.length].id;
+}
+
+/** How many search results the picker draws at most; typing narrows the rest. */
+export const ICON_SEARCH_LIMIT = 96;
+
+/**
+ * An icon id as the session stores it: Lucide's without the `lucide-` prefix
+ * `getIconIds` reports, since `setIcon` takes the bare name and the pool is
+ * written that way. Icons other plugins register keep their own id.
+ */
+export function iconId(id: string): string {
+  return id.startsWith("lucide-") ? id.slice("lucide-".length) : id;
+}
+
+/** Every icon the running Obsidian offers, once each, in a stable order. */
+export function allIcons(known: readonly string[]): string[] {
+  return [...new Set(known.map(iconId))].sort();
+}
+
+export interface IconSearch {
+  /** The matches to draw, best first, at most `limit` of them. */
+  matches: string[];
+  /** How many icons matched in all. */
+  total: number;
+}
+
+/**
+ * The icons whose name contains every word typed, best first.
+ *
+ * Icon names are hyphenated words ("bar-chart-3", "file-spreadsheet"), so the
+ * query is split the same way and each word has to occur somewhere in the
+ * name. An exact name ranks first, then names in which every word starts a
+ * part of the name ("chart" in "bar-chart"), then the rest — so "chart" finds
+ * the charts before it finds "flowchart", and finds both.
+ */
+export function searchIcons(
+  query: string,
+  known: readonly string[],
+  limit = ICON_SEARCH_LIMIT,
+): IconSearch {
+  const words = query
+    .toLowerCase()
+    .split(/[\s-]+/)
+    .filter(Boolean);
+  if (words.length === 0) return { matches: [], total: 0 };
+
+  const exact = words.join("-");
+  const ranked: { id: string; rank: number }[] = [];
+  for (const id of allIcons(known)) {
+    if (!words.every((word) => id.includes(word))) continue;
+    ranked.push({ id, rank: matchRank(id, words, exact) });
+  }
+  ranked.sort((a, b) => a.rank - b.rank || a.id.length - b.id.length || a.id.localeCompare(b.id));
+  return { matches: ranked.slice(0, limit).map((r) => r.id), total: ranked.length };
+}
+
+function matchRank(id: string, words: readonly string[], exact: string): number {
+  if (id === exact) return 0;
+  const parts = id.split("-");
+  return words.every((word) => parts.some((part) => part.startsWith(word))) ? 1 : 2;
+}
+
+/**
+ * Whether the running Obsidian can draw this icon. Without a registry to ask —
+ * an empty list — every id is taken on trust, the same way the pool is.
+ */
+export function isKnownIcon(id: string, known: readonly string[]): boolean {
+  if (id.trim() === "") return false;
+  if (known.length === 0) return true;
+  return known.includes(id) || known.includes(`lucide-${id}`);
+}
+
+/**
+ * The icon to draw for a stored id: the id itself while Obsidian still has it,
+ * the default once a release has renamed or dropped it — an empty box in the
+ * strip says nothing about the session.
+ */
+export function resolveIcon(id: string, known: readonly string[]): string {
+  return isKnownIcon(id, known) ? id : DEFAULT_SESSION_ICON;
 }
 
 /**

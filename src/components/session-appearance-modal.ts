@@ -4,6 +4,7 @@ import {
   SESSION_COLORS,
   availableIcons,
   colorClass,
+  searchIcons,
 } from "../terminal/session-appearance";
 
 export interface SessionAppearance {
@@ -21,11 +22,20 @@ export interface SessionAppearance {
  * Every click applies straight away through `onChange` rather than waiting for
  * a confirmation: the strip is right there behind the modal, and a marker you
  * cannot see while choosing it is a marker chosen blind.
+ *
+ * The icon section shows the curated pool until something is typed into its
+ * search field, and then the matches from every icon Obsidian has — capped,
+ * since drawing all of Lucide on every keystroke is what would make the sheet
+ * slow, and a query that matches more than a grid wants another word anyway.
  */
 export class SessionAppearanceModal extends Modal {
   private current: SessionAppearance;
   private colorRowEl: HTMLElement | null = null;
+  private iconLabelEl: HTMLElement | null = null;
   private iconGridEl: HTMLElement | null = null;
+  private iconNoteEl: HTMLElement | null = null;
+  private query = "";
+  private known: string[] = [];
 
   constructor(
     app: App,
@@ -40,13 +50,26 @@ export class SessionAppearanceModal extends Modal {
   onOpen(): void {
     this.modalEl.addClass("gs-session-appearance-modal");
     this.titleEl.setText(`Appearance of "${this.sessionName}"`);
+    this.known = registeredIcons();
 
     this.contentEl.createEl("h4", { text: "Colour", cls: "gs-appearance-heading" });
     this.colorRowEl = this.contentEl.createDiv("gs-appearance-colors");
     this.renderColors();
 
     this.contentEl.createEl("h4", { text: "Icon", cls: "gs-appearance-heading" });
+    const search = this.contentEl.createEl("input", {
+      cls: "gs-appearance-icon-search",
+      type: "search",
+      placeholder: "Search all icons...",
+      attr: { "aria-label": "Search all icons", spellcheck: "false" },
+    });
+    search.addEventListener("input", () => {
+      this.query = search.value;
+      this.renderIcons();
+    });
+    this.iconLabelEl = this.contentEl.createDiv("gs-appearance-icon-label");
     this.iconGridEl = this.contentEl.createDiv("gs-appearance-icons");
+    this.iconNoteEl = this.contentEl.createDiv("gs-appearance-icon-note");
     this.renderIcons();
 
     new Setting(this.contentEl)
@@ -86,22 +109,31 @@ export class SessionAppearanceModal extends Modal {
     swatch.addEventListener("click", () => this.apply({ color: id }));
   }
 
+  /** The pool while the search is empty, the matches from everything once it is not. */
   private renderIcons(): void {
     const grid = this.iconGridEl;
     if (!grid) return;
     grid.empty();
 
-    for (const name of availableIcons(registeredIcons())) {
-      const cell = grid.createEl("button", {
-        cls: "gs-appearance-icon",
-        attr: { type: "button", "aria-label": name, title: name },
-      });
-      const cls = colorClass(this.current.color);
-      if (cls) cell.addClass(cls);
-      cell.toggleClass("gs-appearance-selected", this.current.icon === name);
-      setIcon(cell, name);
-      cell.addEventListener("click", () => this.apply({ icon: name }));
-    }
+    const searching = this.query.trim() !== "";
+    const found = searching ? searchIcons(this.query, this.known) : null;
+    const icons = found ? found.matches : availableIcons(this.known);
+
+    this.iconLabelEl?.setText(searching ? "Matches" : "Suggested");
+    for (const name of icons) this.iconCell(grid, name);
+    this.iconNoteEl?.setText(found ? searchNote(found.matches.length, found.total) : "");
+  }
+
+  private iconCell(grid: HTMLElement, name: string): void {
+    const cell = grid.createEl("button", {
+      cls: "gs-appearance-icon",
+      attr: { type: "button", "aria-label": name, title: name },
+    });
+    const cls = colorClass(this.current.color);
+    if (cls) cell.addClass(cls);
+    cell.toggleClass("gs-appearance-selected", this.current.icon === name);
+    setIcon(cell, name);
+    cell.addEventListener("click", () => this.apply({ icon: name }));
   }
 
   private reset(): void {
@@ -122,12 +154,19 @@ export class SessionAppearanceModal extends Modal {
   }
 }
 
+/** What is said under the results: that nothing matched, or that typing narrows them. */
+function searchNote(shown: number, total: number): string {
+  if (total === 0) return "No icon matches. Try a shorter or a different word.";
+  if (shown < total) return `Showing ${shown} of ${total}. Type more to narrow it down.`;
+  return "";
+}
+
 /**
  * Icon ids the running Obsidian knows about, or nothing on a build without the
- * function — `availableIcons` treats an empty list as "no registry to check
- * against" and hands back the full pool.
+ * function — `availableIcons` and `resolveIcon` treat an empty list as "no
+ * registry to check against" and trust the stored id.
  */
-function registeredIcons(): string[] {
+export function registeredIcons(): string[] {
   try {
     return getIconIds();
   } catch {

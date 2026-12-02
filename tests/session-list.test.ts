@@ -238,4 +238,11 @@ describe("SessionList — icon and colour", () => {
     expect(list.setIcon("nope", "bug")).toBe(false);
     expect(list.setColor("nope", "red")).toBe(false);
   });
+
+  it("keeps an icon from the full library, not only from the pool", () => {
+    const list = new SessionList();
+    const entry = list.add("zsh");
+    expect(list.setIcon(entry.id, "rocket")).toBe(true);
+    expect(list.entry(entry.id)?.icon).toBe("rocket");
+  });
 });

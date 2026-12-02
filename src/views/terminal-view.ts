@@ -3,8 +3,8 @@ import { TERMINAL_VIEW_TYPE } from "../types";
 import type { TerminalSessionManager } from "../terminal/session-manager";
 import type GitHistoryPlugin from "../main";
 import { promptText } from "../utils/prompt";
-import { SessionAppearanceModal } from "../components/session-appearance-modal";
-import { colorClass } from "../terminal/session-appearance";
+import { SessionAppearanceModal, registeredIcons } from "../components/session-appearance-modal";
+import { colorClass, resolveIcon } from "../terminal/session-appearance";
 import { TerminalSearchBar } from "../components/terminal-search-bar";
 import { asVoid } from "../utils/async";
 
@@ -159,6 +159,9 @@ export class TerminalView extends ItemView {
     // terminal to say what is already obvious.
     strip.toggleClass("gs-hidden", this.sessions.size < 2);
 
+    // Any icon Obsidian has can mark a session, so one a later release dropped
+    // falls back to the default instead of leaving an empty box.
+    const known = registeredIcons();
     this.sessions.entries.forEach((entry, index) => {
       const tab = strip.createDiv("gs-terminal-tab");
       tab.toggleClass("gs-terminal-tab-active", entry.id === activeId);
@@ -170,7 +173,7 @@ export class TerminalView extends ItemView {
       if (tint) tab.addClass(tint);
 
       const icon = tab.createSpan("gs-terminal-tab-icon");
-      setIcon(icon, entry.icon);
+      setIcon(icon, resolveIcon(entry.icon, known));
 
       // No close affordance on the icon itself: it sits under the pointer on
       // the way to switching sessions, and a misclick ends a running shell.
