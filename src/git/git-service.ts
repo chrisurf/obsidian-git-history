@@ -63,7 +63,12 @@ export class GitService {
   private async command(): Promise<{ file: string; env: Record<string, string | undefined> }> {
     const [resolved, env] = await Promise.all([
       this.environment.git(),
-      this.environment.env({ GIT_TERMINAL_PROMPT: "0" }),
+      // GIT_OPTIONAL_LOCKS=0 keeps the read-only commands — status, diff, log,
+      // the ones every refresh runs — from taking the index lock to write back
+      // refreshed stat data. With it they ran into a commit or stage started a
+      // moment later, which then failed on index.lock. Commands that change
+      // the index take their lock regardless; only the optional ones go.
+      this.environment.env({ GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" }),
     ]);
     return { file: resolved.binary?.path ?? "git", env };
   }
