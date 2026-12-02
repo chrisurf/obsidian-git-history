@@ -1657,3 +1657,37 @@ describe("SourceControlView — folded sections", () => {
     expect(tree().hasClass("gs-hidden")).toBe(false);
   });
 });
+
+describe("SourceControlView — commit and push", () => {
+  beforeEach(() => {
+    Notice.messages = [];
+  });
+
+  it("reports a failed push as a push failure and still refreshes", async () => {
+    const commits: string[] = [];
+    const { view, calls } = await mount(
+      [{ path: "a.md", indexStatus: "M", workingStatus: ".", staged: true }] as FileStatus[],
+      {},
+      IN_SYNC,
+      {
+        commit: async (msg: string) => {
+          commits.push(msg);
+        },
+        push: async () => {
+          throw new Error("rejected: non-fast-forward");
+        },
+      },
+    );
+    const input = view.contentEl.querySelector(".gs-commit-input") as HTMLInputElement;
+    input.value = "message";
+    const refreshes = calls.status;
+
+    await (view as unknown as { doCommit(p: boolean): Promise<void> }).doCommit(true);
+
+    expect(commits).toEqual(["message"]);
+    expect(Notice.messages).toContain("Committed");
+    expect(Notice.messages.join("\n")).toContain("Push failed: rejected");
+    expect(input.value, "the message of a commit that was made is gone").toBe("");
+    expect(calls.status).toBeGreaterThan(refreshes);
+  });
+});

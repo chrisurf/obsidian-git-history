@@ -768,11 +768,13 @@ export class SourceControlView extends ItemView {
       await this.store.runTask(label, () =>
         this.git.push({ setUpstream: true, remote: "origin", branch: this.store.branch }),
       );
-      await this.store.refresh();
       new Notice("Pushed");
     } catch (e: unknown) {
       new Notice(`Push failed: ${e instanceof Error ? e.message : String(e)}`);
     }
+    // Either way: a failed push can still have set the upstream, and the
+    // ahead count is what tells the user there is something left to push.
+    await this.store.refresh();
   }
 
   /**
@@ -842,18 +844,16 @@ export class SourceControlView extends ItemView {
       // not escape the click handler unseen.
       if (staged.length === 0) await this.git.stageAll();
       await this.store.runTask("Committing", () => this.git.commit(msg));
-      if (this.commitInput) this.commitInput.value = "";
-      new Notice("Committed");
-      if (andPush) {
-        await this.store.runTask("Pushing", () =>
-          this.git.push({ setUpstream: true, remote: "origin", branch: this.store.branch }),
-        );
-        new Notice("Pushed");
-      }
-      await this.store.refresh();
     } catch (e: unknown) {
       await this.plugin.reportGitFailure("Commit", e);
+      return;
     }
+    if (this.commitInput) this.commitInput.value = "";
+    new Notice("Committed");
+    // The commit stands whatever the push does next. A failed push is a push
+    // failure, and the list has to show that the changes are gone from it.
+    if (andPush) await this.doPush();
+    else await this.store.refresh();
   }
 
   /**
