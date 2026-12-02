@@ -343,6 +343,32 @@ describe("SourceControlView — sidebar graph", () => {
 
     expect(h.view.contentEl.querySelector(".gs-sg-row-wc")).toBeNull();
   });
+
+  const tooltipDelay = (): Promise<void> => new Promise((r) => setTimeout(r, 450));
+
+  it("drops a pending tooltip when the list is rebuilt under the pointer", async () => {
+    const h = await mountGraphTab([]);
+    const row = h.view.contentEl.querySelector(".gs-sg-row:not(.gs-sg-row-wc)") as HTMLElement;
+    row.dispatchEvent(new MouseEvent("mouseenter"));
+
+    h.store.trigger("log-changed", commits);
+    await tooltipDelay();
+    flushFrames();
+
+    expect(document.querySelector(".gs-sg-tooltip")).toBeNull();
+  });
+
+  it("drops a pending tooltip when the view closes", async () => {
+    const h = await mountGraphTab([]);
+    const row = h.view.contentEl.querySelector(".gs-sg-row:not(.gs-sg-row-wc)") as HTMLElement;
+    row.dispatchEvent(new MouseEvent("mouseenter"));
+
+    await h.view.onClose();
+    await tooltipDelay();
+    flushFrames();
+
+    expect(document.querySelector(".gs-sg-tooltip")).toBeNull();
+  });
 });
 
 describe("SourceControlView — loading state", () => {

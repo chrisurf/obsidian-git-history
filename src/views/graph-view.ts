@@ -90,6 +90,8 @@ export class GraphView extends ItemView {
   private hasWorkingChanges = false;
   private tooltipEl: HTMLElement | null = null;
   private tooltipTimeout: number | null = null;
+  /** The row the shown or pending tooltip belongs to. */
+  private tooltipAnchor: HTMLElement | null = null;
   private renderHandle: number | null = null;
   /** Lazily resolved stats for commits git omits from --shortstat (merges, empty commits). */
   private statsFallback = new Map<string, CommitStats>();
@@ -583,6 +585,8 @@ export class GraphView extends ItemView {
 
     for (const [visRow, handle] of this.mountedRows) {
       if (visRow < firstRow || visRow > endVis) {
+        // Leaving the DOM fires no mouseleave, so its tooltip goes here.
+        if (this.tooltipAnchor === handle.el) this.cancelCommitTooltip();
         handle.el.remove();
         handle.commit = null;
         handle.key = "";
@@ -612,6 +616,11 @@ export class GraphView extends ItemView {
       const top = this.yOf(visRow) + "px";
       if (handle.el.style.top !== top) handle.el.style.top = top;
       if (handle.key !== key) {
+        // A row rebound to another commit would otherwise keep showing the
+        // tooltip of the one it held before.
+        if (this.tooltipAnchor === handle.el && handle.commit?.hash !== commit.hash) {
+          this.cancelCommitTooltip();
+        }
         this.bindRow(handle, commit, selected);
         handle.key = key;
       }
@@ -650,18 +659,14 @@ export class GraphView extends ItemView {
       if (handle.commit) this.showCommitMenu(e, handle.commit);
     });
     el.addEventListener("mouseenter", () => {
-      if (this.tooltipTimeout !== null) window.clearTimeout(this.tooltipTimeout);
+      this.cancelCommitTooltip();
+      this.tooltipAnchor = el;
       this.tooltipTimeout = window.setTimeout(() => {
-        if (handle.commit) this.showCommitTooltip(handle.commit, el);
+        this.tooltipTimeout = null;
+        if (handle.commit && el.isConnected) this.showCommitTooltip(handle.commit, el);
       }, 400);
     });
-    el.addEventListener("mouseleave", () => {
-      if (this.tooltipTimeout !== null) {
-        window.clearTimeout(this.tooltipTimeout);
-        this.tooltipTimeout = null;
-      }
-      this.hideCommitTooltip();
-    });
+    el.addEventListener("mouseleave", () => this.cancelCommitTooltip());
 
     return handle;
   }
@@ -1126,15 +1131,22 @@ export class GraphView extends ItemView {
     }
   }
 
+  /** Drops the tooltip that is shown and the one that is about to be. */
+  private cancelCommitTooltip(): void {
+    if (this.tooltipTimeout !== null) {
+      window.clearTimeout(this.tooltipTimeout);
+      this.tooltipTimeout = null;
+    }
+    this.tooltipAnchor = null;
+    this.hideCommitTooltip();
+  }
+
   async onClose(): Promise<void> {
     if (this.renderHandle !== null) {
       cancelAnimationFrame(this.renderHandle);
       this.renderHandle = null;
     }
-    if (this.tooltipTimeout !== null) {
-      window.clearTimeout(this.tooltipTimeout);
-      this.tooltipTimeout = null;
-    }
+    this.cancelCommitTooltip();
     this.mountedRows.clear();
     this.rowPool = [];
     this.wcRow = null;

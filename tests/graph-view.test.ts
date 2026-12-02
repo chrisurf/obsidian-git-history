@@ -246,6 +246,29 @@ describe("GraphView row virtualization", () => {
 
     expect(gitCalls.showCommitFiles.filter((h) => h === commits[0].hash).length).toBe(1);
   });
+
+  it("drops a row's pending tooltip when the row is recycled", async () => {
+    const h = await mount();
+    readRows(h.tbody)[0].el.dispatchEvent(new MouseEvent("mouseenter"));
+
+    // Far enough that the hovered row is released and reused for another commit.
+    h.scrollTo(200 * ROW_HEIGHT);
+    await new Promise((r) => setTimeout(r, 450));
+    flushFrames();
+
+    expect(document.querySelector(".gs-sg-tooltip")).toBeNull();
+  });
+
+  it("drops a pending tooltip when the view closes", async () => {
+    const h = await mount();
+    readRows(h.tbody)[0].el.dispatchEvent(new MouseEvent("mouseenter"));
+
+    await h.view.onClose();
+    await new Promise((r) => setTimeout(r, 450));
+    flushFrames();
+
+    expect(document.querySelector(".gs-sg-tooltip")).toBeNull();
+  });
 });
 
 describe("GraphView working changes row", () => {

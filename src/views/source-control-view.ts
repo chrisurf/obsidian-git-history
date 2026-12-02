@@ -1835,6 +1835,9 @@ export class SourceControlView extends ItemView {
 
   private renderSidebarGraphList(): void {
     if (!this.graphListEl) return;
+    // The rows are about to go without a mouseleave: a pending or shown
+    // tooltip would otherwise stay on screen for a row that no longer exists.
+    this.cancelCommitTooltip();
     this.graphListEl.empty();
 
     this.syncSidebarWorkingRow();
@@ -1893,15 +1896,12 @@ export class SourceControlView extends ItemView {
 
       row.addEventListener("mouseenter", () => {
         if (this.tooltipTimeout) window.clearTimeout(this.tooltipTimeout);
-        this.tooltipTimeout = window.setTimeout(() => this.showCommitTooltip(commit, row), 400);
-      });
-      row.addEventListener("mouseleave", () => {
-        if (this.tooltipTimeout) {
-          window.clearTimeout(this.tooltipTimeout);
+        this.tooltipTimeout = window.setTimeout(() => {
           this.tooltipTimeout = null;
-        }
-        this.hideCommitTooltip();
+          if (row.isConnected) this.showCommitTooltip(commit, row);
+        }, 400);
       });
+      row.addEventListener("mouseleave", () => this.cancelCommitTooltip());
 
       row.addEventListener("click", () => {
         this.hideCommitTooltip();
@@ -2260,9 +2260,18 @@ export class SourceControlView extends ItemView {
     }
   }
 
+  /** Drops the tooltip that is shown and the one that is about to be. */
+  private cancelCommitTooltip(): void {
+    if (this.tooltipTimeout) {
+      window.clearTimeout(this.tooltipTimeout);
+      this.tooltipTimeout = null;
+    }
+    this.hideCommitTooltip();
+  }
+
   async onClose(): Promise<void> {
     if (this.focusHandler) window.removeEventListener("focus", this.focusHandler);
     if (this.progressHideTimer) window.clearTimeout(this.progressHideTimer);
-    this.hideCommitTooltip();
+    this.cancelCommitTooltip();
   }
 }
