@@ -180,7 +180,10 @@ export class GraphView extends ItemView {
         this.hasWorkingChanges = this.pathFilter
           ? this.store.status.some((f) => f.path === this.pathFilter)
           : this.store.status.length > 0;
-        if (had !== this.hasWorkingChanges) this.updateLayout();
+        if (had !== this.hasWorkingChanges) {
+          this.syncExpandedRow();
+          this.updateLayout();
+        }
         this.scheduleRender();
       }),
     );
@@ -302,24 +305,50 @@ export class GraphView extends ItemView {
   }
 
   private applyFilter(): void {
-    if (!this.filterText) {
-      this.filteredIndices = null;
-    } else {
-      this.filteredIndices = [];
-      for (let i = 0; i < this.nodes.length; i++) {
-        const c = this.nodes[i].commit;
-        if (
-          c.message.toLowerCase().includes(this.filterText) ||
-          c.author.toLowerCase().includes(this.filterText) ||
-          c.shortHash.toLowerCase().includes(this.filterText)
-        ) {
-          this.filteredIndices.push(i);
-        }
-      }
-    }
+    this.filteredIndices = this.matchFilter();
+    this.syncExpandedRow();
     this.generation++;
     this.updateLayout();
     this.scheduleRender();
+  }
+
+  /** Node indices matching the search text, or null when there is none. */
+  private matchFilter(): number[] | null {
+    if (!this.filterText) return null;
+    const matches: number[] = [];
+    for (let i = 0; i < this.nodes.length; i++) {
+      const c = this.nodes[i].commit;
+      if (
+        c.message.toLowerCase().includes(this.filterText) ||
+        c.author.toLowerCase().includes(this.filterText) ||
+        c.shortHash.toLowerCase().includes(this.filterText)
+      ) {
+        matches.push(i);
+      }
+    }
+    return matches;
+  }
+
+  /**
+   * Keeps the open card on its commit when the rows move under it.
+   *
+   * The card is anchored by visual row, and a reload, a filter or the working
+   * changes row appearing all shift which commit sits at that row — the card
+   * would then describe one commit while sitting under another. It follows
+   * the selected commit instead, and closes when that commit is no longer in
+   * the list.
+   */
+  private syncExpandedRow(): void {
+    if (this.expandedVisRow === null || !this.selectedHash) return;
+    const rows = this.getVisibleRows();
+    const index = rows.findIndex((i) => this.nodes[i]?.commit.hash === this.selectedHash);
+    if (index === -1) {
+      this.selectedHash = null;
+      this.hidePopup();
+      return;
+    }
+    this.expandedVisRow = index + this.getRowOffset();
+    if (this.popupEl) this.popupEl.style.top = this.expandedVisRow * ROW_HEIGHT + ROW_HEIGHT + "px";
   }
 
   private rebuildGraph(): void {
@@ -327,7 +356,11 @@ export class GraphView extends ItemView {
     this.nodes = result.nodes;
     this.edges = result.edges;
     this.maxColumns = result.maxColumns;
-    this.filteredIndices = null;
+    // The search stays applied: the log is reloaded right after the view opens
+    // (a first screenful, then the rest) and on every refresh, and each of
+    // those used to bring back the full list under a search still typed in.
+    this.filteredIndices = this.matchFilter();
+    this.syncExpandedRow();
     this.generation++;
     this.updateLayout();
     this.scheduleRender();

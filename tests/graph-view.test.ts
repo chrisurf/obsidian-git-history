@@ -378,6 +378,72 @@ describe("GraphView filtering", () => {
       expect(row.message).toBe(h.commits[row.top / ROW_HEIGHT].message);
     }
   });
+
+  it("keeps the search applied when the log is reloaded", async () => {
+    const h = await mount();
+    const input = h.view.contentEl.querySelector(".gs-search-input") as HTMLInputElement;
+    input.value = "commit message 12";
+    input.dispatchEvent(new Event("input"));
+    flushFrames();
+
+    await h.store.refreshLog({ all: true, maxCount: 500 });
+    flushFrames();
+
+    const rows = readRows(h.tbody);
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) expect(row.message).toContain("commit message 12");
+  });
+});
+
+describe("GraphView — open card across reloads", () => {
+  const card = (h: Harness): HTMLElement =>
+    h.view.contentEl.querySelector(".gs-commit-popup") as HTMLElement;
+
+  async function open(h: Harness, message: string): Promise<void> {
+    readRows(h.tbody)
+      .find((r) => r.message === message)
+      ?.el.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await Promise.resolve();
+    await Promise.resolve();
+    flushFrames();
+  }
+
+  it("follows its commit when a reload moves it to another row", async () => {
+    const h = await mount();
+    await open(h, "commit message 3");
+    expect(card(h).style.top).toBe(`${4 * ROW_HEIGHT}px`);
+
+    // Two new commits on top push the expanded one down by two rows.
+    const fresh = makeCommits(2).map((c, i) => ({
+      ...c,
+      hash: `new${i}`,
+      shortHash: `n${i}`,
+      message: `new ${i}`,
+      parents: [i === 0 ? "new1" : h.commits[0].hash],
+    }));
+    h.store["_commits"] = [...fresh, ...h.commits];
+    h.store.trigger("log-changed", h.store.commits);
+    flushFrames();
+
+    expect(card(h).classList.contains("gs-hidden")).toBe(false);
+    expect(card(h).style.top).toBe(`${6 * ROW_HEIGHT}px`);
+    expect(card(h).querySelector(".gs-popup-msg")?.textContent).toBe("commit message 3");
+  });
+
+  it("closes when a search leaves its commit out", async () => {
+    const h = await mount();
+    await open(h, "commit message 3");
+
+    const input = h.view.contentEl.querySelector(".gs-search-input") as HTMLInputElement;
+    input.value = "commit message 12";
+    input.dispatchEvent(new Event("input"));
+    flushFrames();
+
+    expect(card(h).classList.contains("gs-hidden")).toBe(true);
+    const tops = readRows(h.tbody).map((r) => r.top);
+    expect(tops[0]).toBe(0);
+    expect(tops[1]).toBe(ROW_HEIGHT);
+  });
 });
 
 /**
