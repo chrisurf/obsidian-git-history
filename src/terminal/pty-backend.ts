@@ -24,6 +24,14 @@ export const HANDSHAKE = "\u001b]7771;gh-ready\u0007";
  * Forks a pty through python3, wires the child's stdio to it, and tunnels
  * window-size changes back in through an OSC 7770 escape, since the bridge only
  * has stdin to listen on.
+ *
+ * Stdin is read 4096 bytes at a time, so an escape can arrive in two pieces —
+ * a paste and a resize at the same moment is enough. Both bridges therefore
+ * hold back an escape whose terminator has not arrived yet, and, after a read
+ * that filled the buffer, the bytes at its end that could be the start of one.
+ * Only after a full read: the session writes an escape in one piece, so a
+ * shorter read cannot have cut it, and holding back a lone ESC there would
+ * keep the Escape key from reaching the shell until the next keystroke.
  */
 const PYTHON_BRIDGE = [
   "import pty,os,sys,fcntl,struct,termios,select,signal",
@@ -40,7 +48,7 @@ const PYTHON_BRIDGE = [
   "os.write(1,b'\\x1b]7771;gh-ready\\x07')",
   "ES=b'\\x1b]7770;';ST=b'\\x07'",
   "def rz(r,c):",
-  " try:fcntl.ioctl(m,termios.TIOCSWINSZ,struct.pack('HHHH',r,c,0,0));os.kill(p,signal.SIGWINCH)",
+  " try:fcntl.ioctl(m,termios.TIOCSWINSZ,struct.pack('HHHH',int(r),int(c),0,0));os.kill(p,signal.SIGWINCH)",
   " except:pass",
   "try:",
   " while 1:",
@@ -51,14 +59,20 @@ const PYTHON_BRIDGE = [
   "   d=os.read(0,4096)",
   "   if not d:break",
   "   bf+=d",
-  "   while ES in bf:",
-  "    i=bf.index(ES)",
-  "    if i>0:os.write(m,bf[:i])",
-  "    bf=bf[i+7:];e=bf.find(ST)",
-  "    if e<0:break",
-  "    ps=bf[:e].decode().split(';');bf=bf[e+1:]",
-  "    if len(ps)==2:rz(int(ps[0]),int(ps[1]))",
-  "   if bf and ES not in bf:os.write(m,bf);bf=b''",
+  "   while bf:",
+  "    i=bf.find(ES)",
+  "    if i<0:",
+  "     k=0",
+  "     if len(d)==4096:k=next((n for n in range(min(len(bf),6),0,-1) if ES.startswith(bf[-n:])),0)",
+  "     if len(bf)>k:os.write(m,bf[:len(bf)-k])",
+  "     bf=bf[len(bf)-k:];break",
+  "    if i>0:os.write(m,bf[:i]);bf=bf[i:]",
+  "    e=bf.find(ST)",
+  "    if e<0:",
+  "     if len(bf)<64:break",
+  "     os.write(m,bf[:7]);bf=bf[7:];continue",
+  "    ps=bf[7:e].decode('latin-1').split(';');bf=bf[e+1:]",
+  "    if len(ps)==2:rz(ps[0],ps[1])",
   "  if m in rl:",
   "   try:d=os.read(m,4096)",
   "   except OSError:break",
@@ -107,15 +121,20 @@ const PERL_BRIDGE = [
   "OUTER: while(my @rd=$sel->can_read){",
   " for my $h (@rd){",
   "  if(fileno($h)==0){",
-  "   my $d;last OUTER unless sysread(STDIN,$d,4096);",
+  "   my $d;my $got=sysread(STDIN,$d,4096);last OUTER unless $got;",
   "   $bf.=$d;",
-  "   while((my $i=index($bf,$ES))>=0){",
-  "    syswrite($m,substr($bf,0,$i)) if $i>0;",
-  '    $bf=substr($bf,$i+7);my $e=index($bf,"\\a");',
-  "    last if $e<0;",
-  "    my @ps=split(/;/,substr($bf,0,$e));$bf=substr($bf,$e+1);",
+  "   while(length $bf){",
+  "    my $i=index($bf,$ES);",
+  "    if($i<0){my $k=0;",
+  "     if($got==4096){for my $j (reverse 1..6){next if $j>length $bf;",
+  "      if(substr($bf,-$j) eq substr($ES,0,$j)){$k=$j;last}}}",
+  "     syswrite($m,substr($bf,0,length($bf)-$k)) if length($bf)>$k;",
+  "     $bf=substr($bf,length($bf)-$k);last}",
+  "    if($i>0){syswrite($m,substr($bf,0,$i));$bf=substr($bf,$i)}",
+  '    my $e=index($bf,"\\a");',
+  "    if($e<0){last if length($bf)<64;syswrite($m,substr($bf,0,7));$bf=substr($bf,7);next}",
+  "    my @ps=split(/;/,substr($bf,7,$e-7));$bf=substr($bf,$e+1);",
   "    rz($ps[0],$ps[1]) if @ps==2;}",
-  "   if(length($bf) && index($bf,$ES)<0){syswrite($m,$bf);$bf='';}",
   "  }else{",
   "   my $d;last OUTER unless sysread($m,$d,4096);",
   "   syswrite(STDOUT,$d);}}}",
