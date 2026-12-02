@@ -1,3 +1,10 @@
+# [1.14.0](https://github.com/chrisurf/obsidian-git-history/compare/1.13.0...1.14.0) (2026-12-02)
+
+
+### Features
+
+* branch switcher, file at commit, terminal icons and colours ([#28](https://github.com/chrisurf/obsidian-git-history/issues/28)) ([3129aa2](https://github.com/chrisurf/obsidian-git-history/commit/3129aa24473ba86fbfc5516cbe9c4eed565f2e9f)), closes [#rrggbb](https://github.com/chrisurf/obsidian-git-history/issues/rrggbb) [#26](https://github.com/chrisurf/obsidian-git-history/issues/26) [#26](https://github.com/chrisurf/obsidian-git-history/issues/26)
+
 # [1.13.0](https://github.com/chrisurf/obsidian-git-history/compare/1.12.1...1.13.0) (2026-10-08)
 
 
