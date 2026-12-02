@@ -699,23 +699,39 @@ export class SourceControlView extends ItemView {
 
     menu.addItem((i) => {
       i.setTitle("Amend previous commit").setIcon("edit");
-      i.onClick(async () => {
-        const input = this.commitInput;
-        try {
-          const msg = input?.value?.trim() || "";
-          await this.store.runTask("Amending", () =>
-            this.git.commit(msg || "amend", { amend: true }),
-          );
-          if (input) input.value = "";
-          await this.store.refresh();
-          new Notice("Amended");
-        } catch (err: unknown) {
-          await this.plugin.reportGitFailure("Amend", err);
-        }
-      });
+      i.onClick(() => this.doAmend());
     });
 
     menu.showAtMouseEvent(event);
+  }
+
+  /**
+   * Amends the last commit. An empty message box means "keep the message":
+   * amending with a placeholder instead replaced the previous message for
+   * good, which is the one thing an amend that only adds files must not do.
+   */
+  private async doAmend(): Promise<void> {
+    const input = this.commitInput;
+    try {
+      const msg = input?.value?.trim() || (await this.previousCommitMessage());
+      if (!msg) {
+        new Notice("Nothing to amend: the previous commit could not be read");
+        return;
+      }
+      await this.store.runTask("Amending", () => this.git.commit(msg, { amend: true }));
+      if (input) input.value = "";
+      await this.store.refresh();
+      new Notice("Amended");
+    } catch (err: unknown) {
+      await this.plugin.reportGitFailure("Amend", err);
+    }
+  }
+
+  /** The full message of HEAD, subject and body, as the amend should keep it. */
+  private async previousCommitMessage(): Promise<string> {
+    const [head] = await this.git.log({ maxCount: 1, branch: "HEAD" });
+    if (!head) return "";
+    return head.body ? `${head.message}\n\n${head.body}` : head.message;
   }
 
   private updateCommitBtnState(): void {

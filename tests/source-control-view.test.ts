@@ -1690,4 +1690,37 @@ describe("SourceControlView — commit and push", () => {
     expect(input.value, "the message of a commit that was made is gone").toBe("");
     expect(calls.status).toBeGreaterThan(refreshes);
   });
+
+  it("keeps the previous message when amending with an empty message box", async () => {
+    const amends: { msg: string; opts: unknown }[] = [];
+    const logCalls: unknown[] = [];
+    const { view } = await mount([], {}, IN_SYNC, {
+      log: async (opts: unknown) => {
+        logCalls.push(opts);
+        return [{ hash: "h", message: "Original subject", body: "Body line" }];
+      },
+      commit: async (msg: string, opts: unknown) => {
+        amends.push({ msg, opts });
+      },
+    });
+
+    await (view as unknown as { doAmend(): Promise<void> }).doAmend();
+
+    expect(amends).toEqual([{ msg: "Original subject\n\nBody line", opts: { amend: true } }]);
+    expect(logCalls).toContainEqual({ maxCount: 1, branch: "HEAD" });
+  });
+
+  it("amends with the typed message when there is one", async () => {
+    const amends: string[] = [];
+    const { view } = await mount([], {}, IN_SYNC, {
+      commit: async (msg: string) => {
+        amends.push(msg);
+      },
+    });
+    (view.contentEl.querySelector(".gs-commit-input") as HTMLInputElement).value = "New";
+
+    await (view as unknown as { doAmend(): Promise<void> }).doAmend();
+
+    expect(amends).toEqual(["New"]);
+  });
 });
