@@ -63,6 +63,9 @@ let container: HTMLElement;
 let redraws: number;
 /** What the add dialog was offered, instead of opening a modal in a test. */
 let prompts: { taken: string[]; save: (name: string, url: string) => Promise<void> }[];
+/** What the confirmation was asked, and what it answers. */
+let confirmations: { title: string; message: string }[];
+let confirmAnswer: boolean;
 
 function mount(git: FakeGit): RemotesSection {
   const section = new RemotesSection({
@@ -74,6 +77,10 @@ function mount(git: FakeGit): RemotesSection {
       renderRemoteGroup(container, section);
     },
     prompt: (taken, save) => prompts.push({ taken, save }),
+    confirm: (title, message) => {
+      confirmations.push({ title, message });
+      return Promise.resolve(confirmAnswer);
+    },
   });
   renderRemoteGroup(container, section);
   return section;
@@ -95,6 +102,8 @@ beforeEach(() => {
   container = activeDocument.createElement("div");
   redraws = 0;
   prompts = [];
+  confirmations = [];
+  confirmAnswer = true;
 });
 
 describe("what the rows show", () => {
@@ -237,6 +246,37 @@ describe("adding and removing", () => {
     expect(git.removed).toEqual(["origin"]);
     expect(Notice.messages.join(" ")).toMatch(/No commits were deleted/i);
     expect(descriptions().join(" ")).toMatch(/No remote yet/i);
+  });
+
+  // `git remote remove` takes the upstream of every branch that tracked the
+  // remote with it, which adding the address again does not bring back.
+  it("asks first, and says that branch tracking goes with it", async () => {
+    const git = new FakeGit([
+      { name: "origin", fetchUrl: "https://github.com/you/vault.git", pushUrl: "" },
+    ]);
+    const section = mount(git);
+    await flush();
+
+    await section.remove("origin");
+
+    expect(confirmations).toHaveLength(1);
+    expect(confirmations[0].message).toMatch(/track/i);
+    expect(confirmations[0].message).not.toMatch(/undone/i);
+  });
+
+  it("keeps the remote when the question is declined", async () => {
+    const git = new FakeGit([
+      { name: "origin", fetchUrl: "https://github.com/you/vault.git", pushUrl: "" },
+    ]);
+    const section = mount(git);
+    await flush();
+    confirmAnswer = false;
+
+    await section.remove("origin");
+    await flush();
+
+    expect(git.removed).toEqual([]);
+    expect(Notice.messages).toEqual([]);
   });
 
   it("removes the remote the row belongs to, from its own button", async () => {

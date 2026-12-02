@@ -35,6 +35,8 @@ export interface RemotesSectionOptions {
   refresh: () => void;
   /** Asks the user for a new remote. The settings tab wires the dialog. */
   prompt: (taken: string[], save: (name: string, url: string) => Promise<void>) => void;
+  /** Asks a yes-or-no question about something that cannot be taken back. */
+  confirm: (title: string, message: string) => Promise<boolean>;
 }
 
 export class RemotesSection {
@@ -150,13 +152,23 @@ export class RemotesSection {
   }
 
   /**
-   * Forgets a remote.
+   * Forgets a remote, once the user has said so.
    *
-   * Only the address goes: the commits on both sides stay where they are,
-   * which is why this does not ask first — it is undone by adding the same
-   * address again, and the notice says so.
+   * The commits on both sides stay where they are, but more than the address
+   * goes: `git remote remove` also drops the remote's branches from this
+   * vault and the upstream of every branch that tracked one of them. Adding
+   * the same address again brings the address back and nothing else, so this
+   * asks first and says what will be lost.
    */
   async remove(name: string): Promise<void> {
+    const confirmed = await this.opts.confirm(
+      `Remove the remote "${name}"?`,
+      `Git forgets its address, its remote branches (${name}/…), and which of your ` +
+        `branches track them. No commits are deleted, here or on the remote. Adding the ` +
+        `address again does not restore the tracking: each branch has to be published ` +
+        `again before Push and Pull know where to go.`,
+    );
+    if (!confirmed) return;
     try {
       await this.opts.git.removeRemote(name);
     } catch (e: unknown) {

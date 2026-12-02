@@ -8,6 +8,7 @@ import { RemoteModal } from "./components/remote-modal";
 import { describeSetting } from "./components/setting-text";
 import { describeRemote, remoteHostLabel } from "./git/git-remote";
 import { asVoid } from "./utils/async";
+import { confirmChoice } from "./utils/prompt";
 
 type SettingKey = keyof GitHistorySettings;
 
@@ -492,6 +493,11 @@ export class GitHistorySettingTab extends PluginSettingTab {
       git: this.plugin.git,
       refresh: () => this.redraw(),
       prompt: (taken, save) => new RemoteModal(this.app, { taken, onSave: save }).open(),
+      confirm: async (title, message) =>
+        (await confirmChoice(this.app, title, message, [
+          { label: "Remove", value: "remove", cta: true },
+          { label: "Cancel", value: "cancel" },
+        ])) === "remove",
     });
     return this.remotes;
   }
