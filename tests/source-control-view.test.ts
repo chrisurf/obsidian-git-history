@@ -1636,3 +1636,24 @@ describe("SourceControlView — file actions", () => {
     ]);
   });
 });
+
+describe("SourceControlView — folded sections", () => {
+  it("keeps a folded section folded when the status changes", async () => {
+    const files = [
+      { path: "a.md", indexStatus: ".", workingStatus: "M", staged: false },
+    ] as FileStatus[];
+    const { view, store } = await mount(files);
+    const header = (): HTMLElement =>
+      view.contentEl.querySelector(".gs-sc-section-header") as HTMLElement;
+    const tree = (): HTMLElement => view.contentEl.querySelector(".gs-sc-tree") as HTMLElement;
+
+    header().dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(tree().hasClass("gs-hidden")).toBe(true);
+
+    store.trigger("status-changed", store.status);
+    expect(tree().hasClass("gs-hidden"), "the section opened again on re-render").toBe(true);
+
+    header().dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(tree().hasClass("gs-hidden")).toBe(false);
+  });
+});

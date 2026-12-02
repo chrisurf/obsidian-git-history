@@ -45,6 +45,8 @@ export class SourceControlView extends ItemView {
   private foldBtn: HTMLButtonElement | null = null;
   private modeBtn: HTMLButtonElement | null = null;
   private expandedDirs = new Set<string>();
+  /** Sections ("staged", "changed", "conflict") the user folded away. */
+  private collapsedSections = new Set<string>();
   /** Every folder currently in the tree, so "expand all" knows its targets. */
   private allDirPaths: string[] = [];
   private activeTab: SidebarTab = "changes";
@@ -979,7 +981,6 @@ export class SourceControlView extends ItemView {
 
     const headerLeft = header.createDiv("gs-section-left");
     const chevron = headerLeft.createSpan("gs-section-chevron");
-    setIcon(chevron, "chevron-down");
     headerLeft.createSpan("gs-section-title").setText(title);
 
     const headerRight = header.createDiv("gs-section-right");
@@ -1037,12 +1038,20 @@ export class SourceControlView extends ItemView {
     }
 
     const treeEl = section.createDiv("gs-sc-tree");
-    let collapsed = false;
+    // Kept on the view, not in the closure: every status change rebuilds the
+    // sections, and a section the user folded away has to stay folded.
+    const applyCollapsed = (): void => {
+      const collapsed = this.collapsedSections.has(group);
+      treeEl.toggleClass("gs-hidden", collapsed);
+      chevron.empty();
+      setIcon(chevron, collapsed ? "chevron-right" : "chevron-down");
+    };
+    applyCollapsed();
 
     header.addEventListener("click", () => {
-      collapsed = !collapsed;
-      treeEl.style.display = collapsed ? "none" : "";
-      setIcon(chevron, collapsed ? "chevron-right" : "chevron-down");
+      if (this.collapsedSections.has(group)) this.collapsedSections.delete(group);
+      else this.collapsedSections.add(group);
+      applyCollapsed();
     });
 
     if (this.fileListMode === "list") {
