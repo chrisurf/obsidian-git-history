@@ -98,6 +98,24 @@ export function buildBranchEntries(
   ];
 }
 
+/**
+ * Adds "Create branch <name>" to the filtered list, where Enter does what
+ * was meant: on top only when nothing matched, since then a new branch is
+ * the only thing that can be meant; after the matches otherwise, so typing
+ * "expo" and pressing Enter picks `origin/feature/export` instead of
+ * creating a branch called "expo". No entry at all when a local branch of
+ * exactly that name exists.
+ */
+export function withCreateEntry(
+  matches: BranchEntry[],
+  all: readonly BranchEntry[],
+  name: string,
+): BranchEntry[] {
+  if (all.some((e) => e.kind === "local" && e.branch.name === name)) return matches;
+  const create: BranchEntry = { kind: "create", name };
+  return matches.length > 0 ? [...matches, create] : [create];
+}
+
 /** "just now", "5 min ago", "3 hours ago", "2 days ago", "4 months ago". */
 export function relativeAge(unixSeconds: number | undefined, now = Date.now()): string {
   if (!unixSeconds) return "";

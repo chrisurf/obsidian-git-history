@@ -13,6 +13,7 @@ import {
   groupOf,
   relativeAge,
   suggestBranchName,
+  withCreateEntry,
   type BranchEntry,
   type BranchGroup,
 } from "../utils/branch-list";
@@ -105,16 +106,7 @@ export class BranchSwitcherModal extends SuggestModal<BranchEntry> {
     const result = scored.map((s) => s.entry);
     if (this.mode === "base") return result;
 
-    const name = suggestBranchName(q);
-    const isLocal = (e: BranchEntry): boolean => e.kind === "local" && e.branch.name === name;
-    const isRemote = (e: BranchEntry): boolean =>
-      e.kind === "remote" && e.branch.name.substring((e.branch.remote ?? "").length + 1) === name;
-    // The branch exists: picking it is what was meant, not a second one.
-    if (branchEntries.some(isLocal)) return result;
-    const create: BranchEntry = { kind: "create", name };
-    // It exists on a remote: offer checking that out first, a fresh one after.
-    if (branchEntries.some(isRemote)) return [...result, create];
-    return [create, ...result];
+    return withCreateEntry(result, branchEntries, suggestBranchName(q));
   }
 
   renderSuggestion(entry: BranchEntry, el: HTMLElement): void {

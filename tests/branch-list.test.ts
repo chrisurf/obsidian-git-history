@@ -6,6 +6,7 @@ import {
   explainSwitchError,
   relativeAge,
   suggestBranchName,
+  withCreateEntry,
 } from "../src/utils/branch-list";
 import type { BranchInfo } from "../src/types";
 
@@ -105,5 +106,32 @@ describe("helpers", () => {
 
   it("passes other errors through", () => {
     expect(explainSwitchError("fatal: something else")).toBe("fatal: something else");
+  });
+});
+
+describe("create entry", () => {
+  const local = (name: string) => ({ kind: "local" as const, branch: b(name) });
+  const remote = (name: string) => ({
+    kind: "remote" as const,
+    branch: b(name, { remote: "origin" }),
+  });
+
+  it("comes first when nothing matched", () => {
+    expect(withCreateEntry([], [local("main")], "new-idea")).toEqual([
+      { kind: "create", name: "new-idea" },
+    ]);
+  });
+
+  it("comes after the matches, so Enter picks the branch that was found", () => {
+    const found = [remote("origin/feature/export")];
+    expect(withCreateEntry(found, found, "expo")).toEqual([
+      ...found,
+      { kind: "create", name: "expo" },
+    ]);
+  });
+
+  it("is left out when a local branch has exactly that name", () => {
+    const all = [local("main")];
+    expect(withCreateEntry(all, all, "main")).toEqual(all);
   });
 });
