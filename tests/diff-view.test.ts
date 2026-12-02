@@ -308,6 +308,22 @@ describe("DiffView — words that changed", () => {
   }
 });
 
+describe("DiffView — minimap dragging", () => {
+  it("listens on the view's own document, and only while the view lives", async () => {
+    const { view } = await mount();
+
+    const registered = (view as unknown as { domEvents: { el: unknown; type: string }[] })
+      .domEvents;
+    expect(registered.map((e) => [e.el, e.type])).toEqual([
+      [document, "mousemove"],
+      [document, "mouseup"],
+    ]);
+    // Every listener goes through the view, so unloading it removes them all.
+    view.unload();
+    expect(registered).toEqual([]);
+  });
+});
+
 /**
  * The Changes section opens a file's worktree diff. When every change of the
  * file is staged, that diff is empty and the view shows the staged one — the

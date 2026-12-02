@@ -1105,13 +1105,18 @@ export class DiffView extends ItemView {
       e.preventDefault();
     });
 
-    document.addEventListener("mousemove", (e: MouseEvent) => {
+    // On the document the view lives in — a popout window has its own — and
+    // registered with the view, so closing it removes them. Added straight to
+    // the global document they outlived every diff view ever opened, and a
+    // drag in a popout never reached them.
+    const doc = wrap.doc;
+    this.registerDomEvent(doc, "mousemove", (e: MouseEvent) => {
       if (!dragging) return;
       jumpToPosition(e.clientY);
       e.preventDefault();
     });
 
-    document.addEventListener("mouseup", () => {
+    this.registerDomEvent(doc, "mouseup", () => {
       dragging = false;
     });
   }

@@ -42,10 +42,37 @@ export class Component {
   registerEvent(ref: EventRef): void {
     this.refs.push(ref);
   }
-  registerDomEvent(): void {}
+  /** DOM listeners registered with the component; `unload()` removes them. */
+  domEvents: { el: EventTarget; type: string; callback: EventListener }[] = [];
+  registerDomEvent(el?: EventTarget, type?: string, callback?: EventListener): void {
+    if (!el || !type || !callback) return;
+    el.addEventListener(type, callback);
+    this.domEvents.push({ el, type, callback });
+  }
   register(): void {}
   load(): void {}
-  unload(): void {}
+  unload(): void {
+    for (const { el, type, callback } of this.domEvents.splice(0)) {
+      el.removeEventListener(type, callback);
+    }
+  }
+}
+
+// Obsidian gives every node the document and window it lives in, which is how
+// code reaches the right one inside a popout window.
+if (typeof Node !== "undefined" && !("doc" in Node.prototype)) {
+  Object.defineProperty(Node.prototype, "doc", {
+    get(this: Node): Document {
+      return this.ownerDocument ?? (this as unknown as Document);
+    },
+    configurable: true,
+  });
+  Object.defineProperty(Node.prototype, "win", {
+    get(this: Node): Window {
+      return (this.ownerDocument ?? (this as unknown as Document)).defaultView ?? window;
+    },
+    configurable: true,
+  });
 }
 
 export class WorkspaceLeaf {
