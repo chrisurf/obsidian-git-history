@@ -89,6 +89,10 @@ export class GraphView extends ItemView {
   /** When set, the log is restricted to one file's history (`git log --follow`). */
   private pathFilter: string | null = null;
   private pathChipEl: HTMLElement | null = null;
+  /** The file history while `pathFilter` is set; the store's log is not touched. */
+  private pathCommits: CommitInfo[] | null = null;
+  /** Bumped per log request, so a slower, older answer cannot overwrite a newer one. */
+  private logRequest = 0;
   private filteredIndices: number[] | null = null;
   private hasWorkingChanges = false;
   private tooltipEl: HTMLElement | null = null;
@@ -170,7 +174,12 @@ export class GraphView extends ItemView {
     this.popupEl = inner.createDiv("gs-commit-popup");
     this.popupEl.addClass("gs-hidden");
 
-    this.registerEvent(this.store.on("log-changed", () => this.rebuildGraph()));
+    this.registerEvent(
+      this.store.on("log-changed", () => {
+        // The store's log is not what a file history shows.
+        if (!this.pathFilter) this.rebuildGraph();
+      }),
+    );
     this.registerEvent(
       this.store.on("status-changed", () => {
         // The graph layout depends only on the commit list, so a status change
@@ -193,13 +202,39 @@ export class GraphView extends ItemView {
     await Promise.all([this.reloadLog(FULL_LOG_COUNT), this.store.refresh()]);
   }
 
-  /** Every log reload goes through here so the path filter is never dropped. */
-  private reloadLog(maxCount = FULL_LOG_COUNT, all = true): Promise<void> {
-    return this.store.refreshLog({
-      all: this.pathFilter ? false : all,
-      maxCount,
-      file: this.pathFilter ?? undefined,
-    });
+  /**
+   * Every log reload goes through here so the path filter is never dropped.
+   *
+   * A file's history is this view's own list, fetched straight from git. The
+   * store's log is shared with the sidebar graph, and keeping one file's
+   * history there let each side overwrite the other: a sidebar refresh put
+   * the whole log back under a chip still naming the file, and the sidebar
+   * showed one file's history while the graph was filtered.
+   */
+  private async reloadLog(maxCount = FULL_LOG_COUNT, all = true): Promise<void> {
+    // Answers arrive in any order; only the latest request may draw. A switch
+    // back to the full log has to outrank a file history still on its way.
+    const request = ++this.logRequest;
+    const path = this.pathFilter;
+    if (!path) {
+      this.pathCommits = null;
+      await this.store.refreshLog({ all, maxCount });
+      return;
+    }
+    let commits: CommitInfo[];
+    try {
+      commits = await this.git.log({ maxCount, file: path });
+    } catch {
+      commits = [];
+    }
+    if (request !== this.logRequest) return;
+    this.pathCommits = commits;
+    this.rebuildGraph();
+  }
+
+  /** The commits the graph shows: one file's history, or the store's log. */
+  private get shownCommits(): CommitInfo[] {
+    return this.pathFilter ? (this.pathCommits ?? []) : this.store.commits;
   }
 
   /**
@@ -208,6 +243,7 @@ export class GraphView extends ItemView {
    */
   setPathFilter(path: string | null): void {
     this.pathFilter = path;
+    this.pathCommits = null;
     this.syncPathChip();
     void this.reloadLog();
     void this.store.refresh();
@@ -352,7 +388,7 @@ export class GraphView extends ItemView {
   }
 
   private rebuildGraph(): void {
-    const result = computeGraphLayout(this.store.commits);
+    const result = computeGraphLayout(this.shownCommits);
     this.nodes = result.nodes;
     this.edges = result.edges;
     this.maxColumns = result.maxColumns;

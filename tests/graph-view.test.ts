@@ -505,6 +505,51 @@ describe("GraphView — file history filter", () => {
     expect(lastLog()?.file).toBeUndefined();
     expect(chip(h).style.display).toBe("none");
   });
+
+  const settle = async (): Promise<void> => {
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    flushFrames();
+  };
+
+  it("leaves the shared log alone, so the sidebar keeps the whole repository", async () => {
+    const h = await mount();
+    const before = h.store.commits;
+
+    h.view.setPathFilter("notes/Testing.md");
+    await settle();
+
+    expect(h.store.commits).toBe(before);
+    expect(readRows(h.tbody).length).toBe(3);
+  });
+
+  it("keeps the file history when the sidebar reloads the whole log", async () => {
+    const h = await mount();
+    h.view.setPathFilter("notes/Testing.md");
+    await settle();
+
+    await h.store.refreshLog({ all: true, maxCount: 500 });
+    flushFrames();
+
+    expect(readRows(h.tbody).length, "the whole log replaced the file history").toBe(3);
+  });
+
+  it("ignores a file history that arrives after a newer request", async () => {
+    const h = await mount();
+    const pending: ((c: CommitInfo[]) => void)[] = [];
+    const git = (h.view as unknown as { git: { log: (o?: { file?: string }) => unknown } }).git;
+    const realLog = git.log;
+    git.log = (opts?: { file?: string }) =>
+      opts?.file ? new Promise<CommitInfo[]>((r) => pending.push(r)) : realLog(opts);
+
+    h.view.setPathFilter("a.md");
+    h.view.setPathFilter("b.md");
+    pending[1](h.commits.slice(0, 2));
+    await settle();
+    pending[0](h.commits.slice(0, 7));
+    await settle();
+
+    expect(readRows(h.tbody).length).toBe(2);
+  });
 });
 
 /**
