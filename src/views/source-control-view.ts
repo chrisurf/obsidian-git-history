@@ -24,6 +24,7 @@ import type { CommitAction, CommitButtonState } from "../store/commit-action";
 import { extensionOf, fileIcon, supportedFileFilter } from "../utils/file-types";
 import { couldHaveCurrentFile, openCurrentFile } from "../utils/vault-file";
 import { countDiffLines } from "../utils/diff-stats";
+import { trashNewFiles } from "../utils/trash";
 
 type FileTreeNode = TreeNode<FileStatus>;
 
@@ -1050,8 +1051,7 @@ export class SourceControlView extends ItemView {
         "click",
         asVoid(async (e) => {
           e.stopPropagation();
-          if (!(await this.confirmDiscard(files))) return;
-          await this.gitAction("Discard all", () => this.git.discardAll());
+          await this.discardEntries("Discard all", files);
         }),
       );
     }
@@ -1125,18 +1125,65 @@ export class SourceControlView extends ItemView {
    * from inside git, and a stray click on the undo icon next to "stage" is
    * easy to make.
    */
-  private async confirmDiscard(files: readonly FileStatus[]): Promise<boolean> {
-    if (files.length === 0) return false;
+  private async confirmDiscard(
+    tracked: readonly FileStatus[],
+    created: readonly FileStatus[] = [],
+  ): Promise<boolean> {
+    if (tracked.length + created.length === 0) return false;
     const name = (f: FileStatus): string => f.path.slice(f.path.lastIndexOf("/") + 1);
-    const message =
-      files.length === 1
-        ? `Discard changes in "${name(files[0])}"? This cannot be undone.`
-        : `Discard changes in ${files.length} files? This cannot be undone.`;
-    const choice = await confirmChoice(this.app, "Discard changes", message, [
-      { label: "Discard", value: "discard", cta: true },
+    const files = (n: number, what: string): string => `${n} ${what}${n === 1 ? "" : "s"}`;
+
+    let title = "Discard changes";
+    let action = "Discard";
+    let message: string;
+    if (created.length === 0) {
+      message =
+        tracked.length === 1
+          ? `Discard changes in "${name(tracked[0])}"? This cannot be undone.`
+          : `Discard changes in ${files(tracked.length, "file")}? This cannot be undone.`;
+    } else if (tracked.length === 0) {
+      title = created.length === 1 ? "Delete new file" : "Delete new files";
+      action = "Delete";
+      message =
+        created.length === 1
+          ? `Delete new file "${name(created[0])}"? It goes to the trash.`
+          : `Delete ${files(created.length, "new file")}? They go to the trash.`;
+    } else {
+      message =
+        `Discard changes in ${files(tracked.length, "file")} and delete ` +
+        `${files(created.length, "new file")}? Changes cannot be undone; ` +
+        "new files go to the trash.";
+    }
+
+    const choice = await confirmChoice(this.app, title, message, [
+      { label: action, value: "discard", cta: true },
       { label: "Cancel", value: "cancel" },
     ]);
     return choice === "discard";
+  }
+
+  /**
+   * Discards a set of entries from the Changes section, after asking.
+   *
+   * Tracked files go back to what the index holds. Files git does not track
+   * have nothing to go back to — discarding one means deleting it, which goes
+   * through Obsidian's trash rather than `git clean`, so it follows the user's
+   * "Deleted files" setting and can be recovered from there. Nested
+   * repositories are never touched: deleting one would take its history too.
+   */
+  private async discardEntries(label: string, entries: readonly FileStatus[]): Promise<void> {
+    const created = entries.filter((f) => f.workingStatus === "?" && !f.embeddedRepo);
+    const tracked = entries.filter((f) => f.workingStatus !== "?");
+    if (!(await this.confirmDiscard(tracked, created))) return;
+    await this.gitAction(label, async () => {
+      if (tracked.length > 0) await this.git.discard(tracked);
+      if (created.length > 0) {
+        await trashNewFiles(
+          this.app,
+          created.map((f) => f.path),
+        );
+      }
+    });
   }
 
   /** Opens one section's half of an entry in the diff view. */
@@ -1197,9 +1244,7 @@ export class SourceControlView extends ItemView {
               "click",
               asVoid(async (e) => {
                 e.stopPropagation();
-                const files = collectItems(node);
-                if (!(await this.confirmDiscard(files))) return;
-                await this.gitAction("Discard", () => this.git.discard(files));
+                await this.discardEntries("Discard", collectItems(node));
               }),
             );
           }
@@ -1296,16 +1341,18 @@ export class SourceControlView extends ItemView {
       this.addOpenFileButton(actions, file);
     }
 
-    if (group === "changed" && file.workingStatus !== "?") {
+    // New files too: discarding one deletes it. Only a nested repository has
+    // no discard, since deleting it would delete its whole history.
+    if (group === "changed" && !file.embeddedRepo) {
+      const created = file.workingStatus === "?";
       const discardBtn = actions.createEl("button", { cls: "gs-action-btn" });
       setIcon(discardBtn, "undo");
-      discardBtn.setAttribute("aria-label", "Discard changes");
+      discardBtn.setAttribute("aria-label", created ? "Delete new file" : "Discard changes");
       discardBtn.addEventListener(
         "click",
         asVoid(async (e) => {
           e.stopPropagation();
-          if (!(await this.confirmDiscard([file]))) return;
-          await this.gitAction("Discard", () => this.git.discard([file]));
+          await this.discardEntries(created ? "Delete" : "Discard", [file]);
         }),
       );
     }

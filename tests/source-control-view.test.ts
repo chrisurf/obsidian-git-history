@@ -1,5 +1,12 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { WorkspaceLeaf, Notice, vaultFiles, openedFiles, settings as rows } from "obsidian";
+import {
+  WorkspaceLeaf,
+  Notice,
+  vaultFiles,
+  openedFiles,
+  settings as rows,
+  trashed,
+} from "obsidian";
 import { SourceControlView } from "../src/views/source-control-view";
 import { RepoStore } from "../src/store/repo-store";
 import type { GitService } from "../src/git/git-service";
@@ -1702,6 +1709,90 @@ describe("SourceControlView — file actions", () => {
     await click(view.contentEl.querySelector('[aria-label="Discard all in folder"]'));
     await answer("Discard");
     expect(discarded).toEqual([["notes/a.md", "notes/b.md"]]);
+  });
+
+  describe("new files", () => {
+    const created = (path: string): FileStatus =>
+      ({ path, indexStatus: " ", workingStatus: "?", staged: false }) as FileStatus;
+
+    beforeEach(() => {
+      trashed.length = 0;
+      vaultFiles.clear();
+    });
+
+    it("offers to delete a new file, and moves it to the trash after asking", async () => {
+      vaultFiles.add("new.md");
+      const discarded: FileStatus[][] = [];
+      const { view } = await mount([created("new.md")], {}, IN_SYNC, {
+        discard: async (files: FileStatus[]) => {
+          discarded.push(files);
+        },
+      });
+      const button = view.contentEl.querySelector('[aria-label="Delete new file"]');
+      expect(button, "a new file has no discard button").not.toBeNull();
+
+      await click(button);
+      expect(lastModalText()).toContain('Delete new file "new.md"?');
+      await answer("Cancel");
+      expect(trashed).toEqual([]);
+
+      await click(button);
+      await answer("Delete");
+      expect(trashed).toEqual(["file:new.md"]);
+      expect(discarded, "git was asked to check out an untracked file").toEqual([]);
+    });
+
+    it("trashes a new file the vault does not index through the adapter", async () => {
+      const { view } = await mount([created(".obsidian/snippets/new.css")], {
+        fileListMode: "list",
+      });
+
+      await click(view.contentEl.querySelector('[aria-label="Delete new file"]'));
+      await answer("Delete");
+
+      expect(trashed).toEqual(["system:.obsidian/snippets/new.css"]);
+    });
+
+    it("discards the tracked files and deletes the new ones of a mixed folder", async () => {
+      vaultFiles.add("notes/new.md");
+      const discarded: string[][] = [];
+      const { view } = await mount(
+        [
+          { path: "notes/old.md", indexStatus: ".", workingStatus: "M", staged: false },
+          created("notes/new.md"),
+        ] as FileStatus[],
+        {},
+        IN_SYNC,
+        {
+          discard: async (files: FileStatus[]) => {
+            discarded.push(files.map((f) => f.path));
+          },
+        },
+      );
+
+      await click(view.contentEl.querySelector('[aria-label="Discard all in folder"]'));
+      expect(lastModalText()).toContain("1 file and delete 1 new file");
+      await answer("Discard");
+
+      expect(discarded).toEqual([["notes/old.md"]]);
+      expect(trashed).toEqual(["file:notes/new.md"]);
+    });
+
+    it("discards and deletes everything through Discard all, sparing nested repos", async () => {
+      const { view, store, calls } = await mount(screenshotStatus(), {}, IN_SYNC, {
+        discard: async () => {},
+      });
+      store.showNestedRepos = true;
+
+      await click(view.contentEl.querySelector('[aria-label="Discard all"]'));
+      await answer("Discard");
+
+      expect(calls.discardAll, "git clean would delete without the trash").toBe(0);
+      expect(trashed.sort()).toEqual([
+        "system:.obsidian/themes/GitHub Theme/manifest.json",
+        "system:.obsidian/themes/GitHub Theme/theme.css",
+      ]);
+    });
   });
 
   it("opens the diff of a rename together with the path it came from", async () => {

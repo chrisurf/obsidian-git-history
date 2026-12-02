@@ -61,11 +61,34 @@ export class TFile {
   constructor(public path: string) {}
 }
 
+export class TFolder {
+  constructor(public path: string) {}
+}
+
+/** Paths removed through the mocked app: `file:` via the file manager, `system:`
+    via the adapter's system trash. */
+export const trashed: string[] = [];
+
 const mockApp = {
   vault: {
     configDir: ".obsidian",
     getAbstractFileByPath: (path: string): TFile | null =>
       vaultFiles.has(path) ? new TFile(path) : null,
+    adapter: {
+      trashSystem: async (path: string): Promise<boolean> => {
+        trashed.push(`system:${path}`);
+        return true;
+      },
+      trashLocal: async (path: string): Promise<void> => {
+        trashed.push(`local:${path}`);
+      },
+      exists: async (): Promise<boolean> => false,
+    },
+  },
+  fileManager: {
+    trashFile: async (file: TFile): Promise<void> => {
+      trashed.push(`file:${file.path}`);
+    },
   },
   workspace: {
     openLinkText: (): void => {},
