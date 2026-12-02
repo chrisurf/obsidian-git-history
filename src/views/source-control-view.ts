@@ -23,6 +23,7 @@ import { commitButtonState } from "../store/commit-action";
 import type { CommitAction, CommitButtonState } from "../store/commit-action";
 import { extensionOf, fileIcon, supportedFileFilter } from "../utils/file-types";
 import { couldHaveCurrentFile, openCurrentFile } from "../utils/vault-file";
+import { countDiffLines } from "../utils/diff-stats";
 
 type FileTreeNode = TreeNode<FileStatus>;
 
@@ -1441,12 +1442,7 @@ export class SourceControlView extends ItemView {
       const staged = group === "staged";
       const raw = await this.git.diff(pathsFor(file, staged ? "index" : "worktree"), staged);
       if (!raw) return;
-      let adds = 0,
-        dels = 0;
-      for (const line of raw.split("\n")) {
-        if (line.startsWith("+") && !line.startsWith("+++")) adds++;
-        if (line.startsWith("-") && !line.startsWith("---")) dels++;
-      }
+      const { additions: adds, deletions: dels } = countDiffLines(raw);
       if (adds > 0) el.createSpan("gs-stat-add").setText(`+${adds}`);
       if (dels > 0) el.createSpan("gs-stat-del").setText(` -${dels}`);
     } catch {
