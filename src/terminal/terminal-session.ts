@@ -252,12 +252,14 @@ export class TerminalSession {
       ...launch.env,
     };
 
+    let proc: SpawnedProcess;
     try {
-      this.shellProcess = spawn(launch.file, launch.args, { cwd: this.opts.cwd, env });
+      proc = spawn(launch.file, launch.args, { cwd: this.opts.cwd, env });
     } catch (e: unknown) {
       this.showFailure(message(e), false);
       return;
     }
+    this.shellProcess = proc;
 
     this.handshake = launch.spec.handshake ? new HandshakeBuffer(HANDSHAKE) : null;
     if (this.handshake) {
@@ -267,13 +269,22 @@ export class TerminalSession {
       this.sendPrelude();
     }
 
-    for (const stream of [this.shellProcess.stdout, this.shellProcess.stderr]) {
-      stream?.on("data", (data: Uint8Array | string) => this.receive(data));
+    // Every listener answers for this process only. "Try again" stops the old
+    // one without detaching what listens to it, and its late close would
+    // otherwise be read as the new bridge failing its handshake.
+    const current = (): boolean => proc === this.shellProcess;
+
+    for (const stream of [proc.stdout, proc.stderr]) {
+      stream?.on("data", (data: Uint8Array | string) => {
+        if (current()) this.receive(data);
+      });
     }
 
-    this.shellProcess.on("close", (code: number | null) => this.onProcessClosed(code));
-    this.shellProcess.on("error", (err: Error) => {
-      if (this.disposed) return;
+    proc.on("close", (code: number | null) => {
+      if (current()) this.onProcessClosed(code);
+    });
+    proc.on("error", (err: Error) => {
+      if (this.disposed || !current()) return;
       if (this.awaitingHandshake()) this.showFailure(err.message, false);
       else this.writeError(`[Shell error: ${err.message}]`);
     });

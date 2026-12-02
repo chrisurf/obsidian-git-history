@@ -223,3 +223,44 @@ describe("a session closed while it is still starting", () => {
     }).not.toThrow();
   });
 });
+
+const shown = (): string =>
+  terminals[0].written
+    .map((w) => (typeof w === "string" ? w : new TextDecoder().decode(w)))
+    .join("");
+
+describe("trying again", () => {
+  const retry = (): void => {
+    const button = Array.from(document.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Try again"),
+    );
+    if (!button) throw new Error("no retry button");
+    button.click();
+  };
+
+  /**
+   * "Try again" stops the old process but cannot detach what listens to it.
+   * Its close arriving late used to be read as the new bridge failing, and
+   * killed a handshake that was about to succeed.
+   */
+  it("does not let the old process's late events reach the new one", async () => {
+    makeSession(() => Promise.resolve(launchWith("python")));
+    await flush();
+    const first = spawned[0];
+    first.emit("error", new Error("spawn failed"));
+    expect(document.querySelector(".gs-terminal-error")).not.toBeNull();
+
+    retry();
+    await flush();
+    expect(spawned).toHaveLength(2);
+    expect(document.querySelector(".gs-terminal-error")).toBeNull();
+
+    first.emit("close", 1);
+    first.stdout.emit(encode("stale"));
+    expect(document.querySelector(".gs-terminal-error")).toBeNull();
+
+    spawned[1].stdout.emit(encode(`${HANDSHAKE}prompt$ `));
+    expect(shown()).toContain("prompt$ ");
+    expect(shown()).not.toContain("stale");
+  });
+});
