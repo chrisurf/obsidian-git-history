@@ -113,6 +113,8 @@ export class BranchSwitcherModal extends SuggestModal<BranchEntry> {
     el.addClass("gs-bs-item");
     const group = groupOf(entry);
     if (group !== this.lastGroup) {
+      // "Create branch" below the matches gets a rule, not a heading.
+      if (this.lastGroup !== null && !GROUP_LABEL[group]) el.addClass("gs-bs-separated");
       this.lastGroup = group;
       if (GROUP_LABEL[group]) {
         el.addClass("gs-bs-first-in-group");

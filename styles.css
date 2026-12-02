@@ -2568,6 +2568,9 @@
   color: var(--text-faint);
   border-top: 1px solid var(--background-modifier-border);
 }
+.gs-bs-separated {
+  border-top: 1px solid var(--background-modifier-border);
+}
 .gs-bs-row {
   display: flex;
   align-items: center;
