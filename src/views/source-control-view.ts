@@ -1050,6 +1050,7 @@ export class SourceControlView extends ItemView {
         "click",
         asVoid(async (e) => {
           e.stopPropagation();
+          if (!(await this.confirmDiscard(files))) return;
           await this.gitAction("Discard all", () => this.git.discardAll());
         }),
       );
@@ -1118,6 +1119,26 @@ export class SourceControlView extends ItemView {
     }
   }
 
+  /**
+   * Asks before throwing work away. Every discard goes through here — one
+   * file, a folder, the whole section — because none of them can be undone
+   * from inside git, and a stray click on the undo icon next to "stage" is
+   * easy to make.
+   */
+  private async confirmDiscard(files: readonly FileStatus[]): Promise<boolean> {
+    if (files.length === 0) return false;
+    const name = (f: FileStatus): string => f.path.slice(f.path.lastIndexOf("/") + 1);
+    const message =
+      files.length === 1
+        ? `Discard changes in "${name(files[0])}"? This cannot be undone.`
+        : `Discard changes in ${files.length} files? This cannot be undone.`;
+    const choice = await confirmChoice(this.app, "Discard changes", message, [
+      { label: "Discard", value: "discard", cta: true },
+      { label: "Cancel", value: "cancel" },
+    ]);
+    return choice === "discard";
+  }
+
   /** Opens one section's half of an entry in the diff view. */
   private openChanges(file: FileStatus, group: string): void {
     const staged = group === "staged";
@@ -1176,7 +1197,9 @@ export class SourceControlView extends ItemView {
               "click",
               asVoid(async (e) => {
                 e.stopPropagation();
-                await this.gitAction("Discard", () => this.git.discard(collectItems(node)));
+                const files = collectItems(node);
+                if (!(await this.confirmDiscard(files))) return;
+                await this.gitAction("Discard", () => this.git.discard(files));
               }),
             );
           }
@@ -1281,6 +1304,7 @@ export class SourceControlView extends ItemView {
         "click",
         asVoid(async (e) => {
           e.stopPropagation();
+          if (!(await this.confirmDiscard([file]))) return;
           await this.gitAction("Discard", () => this.git.discard([file]));
         }),
       );

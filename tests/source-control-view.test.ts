@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { WorkspaceLeaf, Notice, vaultFiles, openedFiles } from "obsidian";
+import { WorkspaceLeaf, Notice, vaultFiles, openedFiles, settings as rows } from "obsidian";
 import { SourceControlView } from "../src/views/source-control-view";
 import { RepoStore } from "../src/store/repo-store";
 import type { GitService } from "../src/git/git-service";
@@ -179,6 +179,23 @@ function findButton(root: HTMLElement, label: string): HTMLElement | null {
 
 /** Lets the promise chain behind a render settle before asserting on the DOM. */
 const flushAsync = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
+
+/** Clicks a button of the confirmation modal opened last. */
+async function answer(label: string): Promise<void> {
+  const button = rows
+    .at(-1)
+    ?.buttons()
+    .find((b) => b.text === label);
+  if (!button) throw new Error(`no "${label}" button in the last modal`);
+  button.click();
+  await flushAsync();
+  await flushAsync();
+}
+
+/** The message of the confirmation modal opened last. */
+function lastModalText(): string {
+  return rows.at(-1)?.el.parentElement?.textContent ?? "";
+}
 
 describe("SourceControlView — Stage All", () => {
   beforeEach(() => {
@@ -1636,8 +1653,55 @@ describe("SourceControlView — file actions", () => {
     await click(
       rowIn(view, "Changes", "moved-to.md")?.querySelector('[aria-label="Discard changes"]'),
     );
+    await answer("Discard");
 
     expect(Notice.messages.join("\n")).toContain("did not match");
+  });
+
+  it("asks before discarding a file, and leaves it alone on cancel", async () => {
+    const discarded: FileStatus[][] = [];
+    const { view } = await mount([renamed], {}, IN_SYNC, {
+      discard: async (files: FileStatus[]) => {
+        discarded.push(files);
+      },
+    });
+    const button = (): Element | null | undefined =>
+      rowIn(view, "Changes", "moved-to.md")?.querySelector('[aria-label="Discard changes"]');
+
+    await click(button());
+    expect(lastModalText()).toContain('Discard changes in "moved-to.md"?');
+    await answer("Cancel");
+    expect(discarded).toEqual([]);
+
+    await click(button());
+    await answer("Discard");
+    expect(discarded).toEqual([[renamed]]);
+  });
+
+  it("asks before discarding a folder or the whole section", async () => {
+    const notes = [
+      { path: "notes/a.md", indexStatus: ".", workingStatus: "M", staged: false },
+      { path: "notes/b.md", indexStatus: ".", workingStatus: "M", staged: false },
+    ] as FileStatus[];
+    const discarded: string[][] = [];
+    const { view, calls } = await mount(notes, {}, IN_SYNC, {
+      discard: async (files: FileStatus[]) => {
+        discarded.push(files.map((f) => f.path).sort());
+      },
+    });
+
+    await click(view.contentEl.querySelector('[aria-label="Discard all in folder"]'));
+    expect(lastModalText()).toContain("2 files");
+    await answer("Cancel");
+    expect(discarded).toEqual([]);
+
+    await click(view.contentEl.querySelector('[aria-label="Discard all"]'));
+    await answer("Cancel");
+    expect(calls.discardAll).toBe(0);
+
+    await click(view.contentEl.querySelector('[aria-label="Discard all in folder"]'));
+    await answer("Discard");
+    expect(discarded).toEqual([["notes/a.md", "notes/b.md"]]);
   });
 
   it("opens the diff of a rename together with the path it came from", async () => {
