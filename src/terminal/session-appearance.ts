@@ -117,13 +117,63 @@ export const SESSION_COLORS: readonly SessionColor[] = [
   { id: "pink", label: "Pink" },
 ];
 
-export function isSessionColor(id: string | undefined): boolean {
+/** Class for a colour picked freely; the colour itself travels in {@link CUSTOM_COLOR_VAR}. */
+export const CUSTOM_COLOR_CLASS = "gs-terminal-color-custom";
+/** CSS variable the stylesheet reads a custom colour from. */
+export const CUSTOM_COLOR_VAR = "--gs-session-color";
+
+/** One of the palette's named colours. */
+export function isPresetColor(id: string | undefined): boolean {
   return SESSION_COLORS.some((c) => c.id === id);
 }
 
-/** CSS class carrying a session's tint. Colours never go in as inline styles. */
+/** A custom colour in the one form it is stored in: `#rrggbb`, lower case. */
+export function isCustomColor(id: string | undefined): boolean {
+  return id !== undefined && /^#[0-9a-f]{6}$/.test(id);
+}
+
+/**
+ * A colour as typed — `#RRGGBB`, `#rgb`, with or without the `#` — in the form
+ * it is stored in, or null for anything that is not a colour.
+ */
+export function normalizeHexColor(value: string | undefined): string | null {
+  const hex = (value ?? "").trim().toLowerCase().replace(/^#/, "");
+  if (/^[0-9a-f]{6}$/.test(hex)) return `#${hex}`;
+  if (/^[0-9a-f]{3}$/.test(hex)) return `#${[...hex].map((c) => c + c).join("")}`;
+  return null;
+}
+
+/**
+ * What a session stores for a requested colour: a palette id as it is, a
+ * custom colour normalised, and nothing for anything else — the stylesheet has
+ * no rule for it, and a stored value that paints nothing is a silent bug.
+ */
+export function sessionColor(value: string | undefined): string | undefined {
+  if (isPresetColor(value)) return value;
+  return normalizeHexColor(value) ?? undefined;
+}
+
+export function isSessionColor(id: string | undefined): boolean {
+  return isPresetColor(id) || isCustomColor(id);
+}
+
+/**
+ * CSS class carrying a session's tint. Colours never go in as inline styles:
+ * a palette colour has a rule of its own, and a custom one a rule that reads
+ * the colour from {@link CUSTOM_COLOR_VAR}, which {@link colorProps} sets.
+ */
 export function colorClass(id: string | undefined): string | null {
-  return isSessionColor(id) ? `gs-terminal-color-${id}` : null;
+  if (isPresetColor(id)) return `gs-terminal-color-${id}`;
+  return isCustomColor(id) ? CUSTOM_COLOR_CLASS : null;
+}
+
+/**
+ * The CSS variable for a custom colour, for `setCssProps`. Every other colour
+ * clears it, so an element that changes from custom to a palette colour does
+ * not keep the old value around.
+ */
+export function colorProps(id: string | undefined): Record<string, string> {
+  return { [CUSTOM_COLOR_VAR]: isCustomColor(id) && id !== undefined ? id : "" };
 }
 
 /**
@@ -134,7 +184,7 @@ export function colorClass(id: string | undefined): string | null {
  * once every colour is taken does it wrap around and start repeating.
  */
 export function nextColor(used: readonly (string | undefined)[]): string {
-  const taken = new Set(used.filter(isSessionColor));
+  const taken = new Set(used.filter(isPresetColor));
   const free = SESSION_COLORS.find((c) => !taken.has(c.id));
   if (free) return free.id;
   return SESSION_COLORS[used.length % SESSION_COLORS.length].id;

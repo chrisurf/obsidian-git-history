@@ -3,7 +3,14 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "fs";
 import { fileURLToPath } from "url";
 import {
+  CUSTOM_COLOR_CLASS,
+  CUSTOM_COLOR_VAR,
   DEFAULT_SESSION_ICON,
+  colorProps,
+  isCustomColor,
+  isPresetColor,
+  normalizeHexColor,
+  sessionColor,
   ICONS_PER_ROW,
   SESSION_COLORS,
   SESSION_ICONS,
@@ -148,6 +155,53 @@ describe("icons the running Obsidian knows", () => {
    */
   it("falls back to the pool when the registry matches nothing at all", () => {
     expect(availableIcons(["something-else-entirely"])).toEqual(SESSION_ICONS);
+  });
+});
+
+describe("custom colours", () => {
+  it("accepts a hex colour however it is typed, and stores one spelling", () => {
+    expect(normalizeHexColor("#A1B2C3")).toBe("#a1b2c3");
+    expect(normalizeHexColor("a1b2c3")).toBe("#a1b2c3");
+    expect(normalizeHexColor(" #abc ")).toBe("#aabbcc");
+  });
+
+  it("refuses what is not a colour", () => {
+    for (const value of ["", "#12345", "#1234567", "#ggg000", "red", "rgb(1,2,3)", undefined]) {
+      expect(normalizeHexColor(value), String(value)).toBeNull();
+    }
+  });
+
+  it("stores a palette colour as it is, a hex normalised, and nothing else", () => {
+    expect(sessionColor("green")).toBe("green");
+    expect(sessionColor("#FF8800")).toBe("#ff8800");
+    expect(sessionColor("chartreuse")).toBeUndefined();
+    expect(sessionColor(undefined)).toBeUndefined();
+  });
+
+  it("knows the stored form of both kinds", () => {
+    expect(isSessionColor("#ff8800")).toBe(true);
+    expect(isCustomColor("#ff8800")).toBe(true);
+    expect(isCustomColor("#FF8800")).toBe(false);
+    expect(isPresetColor("#ff8800")).toBe(false);
+  });
+
+  /** The tint stays a class; only the value travels, in a CSS variable. */
+  it("paints a custom colour through one class and a variable", () => {
+    expect(colorClass("#ff8800")).toBe(CUSTOM_COLOR_CLASS);
+    expect(colorProps("#ff8800")).toEqual({ [CUSTOM_COLOR_VAR]: "#ff8800" });
+    expect(colorProps("red")).toEqual({ [CUSTOM_COLOR_VAR]: "" });
+    expect(colorProps(undefined)).toEqual({ [CUSTOM_COLOR_VAR]: "" });
+  });
+
+  it("has stylesheet rules that read the variable wherever a tint is shown", () => {
+    for (const where of [".gs-terminal-tab", ".gs-appearance-color", ".gs-appearance-icon"]) {
+      expect(css).toContain(`${where}.${CUSTOM_COLOR_CLASS}`);
+    }
+    expect(css).toContain(`var(${CUSTOM_COLOR_VAR})`);
+  });
+
+  it("does not count a custom colour as taking a palette colour", () => {
+    expect(nextColor(["#ff0000"])).toBe(SESSION_COLORS[0].id);
   });
 });
 

@@ -1,9 +1,13 @@
 import { App, Modal, Setting, getIconIds, setIcon } from "obsidian";
 import {
+  CUSTOM_COLOR_CLASS,
   DEFAULT_SESSION_ICON,
   SESSION_COLORS,
   availableIcons,
   colorClass,
+  colorProps,
+  isCustomColor,
+  normalizeHexColor,
   searchIcons,
 } from "../terminal/session-appearance";
 
@@ -36,6 +40,9 @@ export class SessionAppearanceModal extends Modal {
   private iconNoteEl: HTMLElement | null = null;
   private query = "";
   private known: string[] = [];
+  private swatches: { el: HTMLElement; id: string | undefined }[] = [];
+  private custom: { swatch: HTMLElement; picker: HTMLInputElement; hex: HTMLInputElement } | null =
+    null;
 
   constructor(
     app: App,
@@ -86,15 +93,23 @@ export class SessionAppearanceModal extends Modal {
     this.contentEl.empty();
   }
 
+  /**
+   * The row is built once and only its selection is updated afterwards: the
+   * custom colour's picker fires on every movement of the pointer, and a row
+   * rebuilt underneath it would close the picker the user is dragging in.
+   */
   private renderColors(): void {
     const row = this.colorRowEl;
     if (!row) return;
     row.empty();
+    this.swatches = [];
 
     // "Default" leads the row and is a hollow swatch, so the absence of a
     // colour reads as a choice rather than as a missing one.
     this.colorSwatch(row, undefined, "Default");
     for (const color of SESSION_COLORS) this.colorSwatch(row, color.id, color.label);
+    this.customColor(row);
+    this.syncColors();
   }
 
   private colorSwatch(parent: HTMLElement, id: string | undefined, label: string): void {
@@ -105,8 +120,58 @@ export class SessionAppearanceModal extends Modal {
     const cls = colorClass(id);
     if (cls) swatch.addClass(cls);
     else swatch.addClass("gs-appearance-color-default");
-    swatch.toggleClass("gs-appearance-selected", this.current.color === id);
     swatch.addEventListener("click", () => this.apply({ color: id }));
+    this.swatches.push({ el: swatch, id });
+  }
+
+  /**
+   * Any colour, for the session the eight named ones do not cover: a swatch
+   * that opens the system colour picker, and the hex value beside it for
+   * typing or pasting one. Stored as `#rrggbb`.
+   */
+  private customColor(parent: HTMLElement): void {
+    const swatch = parent.createEl("label", {
+      cls: ["gs-appearance-color", "gs-appearance-color-custom"],
+      attr: { title: "Custom colour" },
+    });
+    const picker = swatch.createEl("input", {
+      cls: "gs-appearance-color-picker",
+      type: "color",
+      attr: { "aria-label": "Custom colour" },
+    });
+    picker.addEventListener("input", () => this.apply({ color: picker.value }));
+
+    const hex = parent.createEl("input", {
+      cls: "gs-appearance-color-hex",
+      type: "text",
+      placeholder: "#rrggbb",
+      attr: { "aria-label": "Custom colour as hex", spellcheck: "false", maxlength: "7" },
+    });
+    hex.addEventListener("input", () => {
+      const color = normalizeHexColor(hex.value);
+      hex.toggleClass("gs-appearance-color-hex-invalid", hex.value.trim() !== "" && !color);
+      if (color) this.apply({ color });
+    });
+
+    this.custom = { swatch, picker, hex };
+  }
+
+  /** Marks the colour that is picked, and shows a custom one in its controls. */
+  private syncColors(): void {
+    const color = this.current.color;
+    for (const swatch of this.swatches) {
+      swatch.el.toggleClass("gs-appearance-selected", swatch.id === color);
+    }
+
+    const custom = this.custom;
+    if (!custom) return;
+    const isCustom = isCustomColor(color) && color !== undefined;
+    custom.swatch.toggleClass("gs-appearance-selected", isCustom);
+    custom.swatch.toggleClass(CUSTOM_COLOR_CLASS, isCustom);
+    custom.swatch.setCssProps(colorProps(color));
+    if (isCustom) custom.picker.value = color;
+    // Never rewrite the field the user is typing in: "#ab" would become "".
+    if (activeDocument.activeElement !== custom.hex) custom.hex.value = isCustom ? color : "";
   }
 
   /** The pool while the search is empty, the matches from everything once it is not. */
@@ -131,6 +196,7 @@ export class SessionAppearanceModal extends Modal {
     });
     const cls = colorClass(this.current.color);
     if (cls) cell.addClass(cls);
+    cell.setCssProps(colorProps(this.current.color));
     cell.toggleClass("gs-appearance-selected", this.current.icon === name);
     setIcon(cell, name);
     cell.addEventListener("click", () => this.apply({ icon: name }));
@@ -149,7 +215,7 @@ export class SessionAppearanceModal extends Modal {
     this.current = { ...this.current, ...change };
     if (change.color === undefined && "color" in change) delete this.current.color;
     this.onChange({ ...this.current });
-    this.renderColors();
+    this.syncColors();
     this.renderIcons();
   }
 }

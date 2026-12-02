@@ -58,6 +58,57 @@ beforeEach(() => {
   registry.ids = LUCIDE;
 });
 
+describe("the custom colour", () => {
+  const controls = (root: HTMLElement) => {
+    const picker = root.querySelector<HTMLInputElement>(".gs-appearance-color-picker");
+    const hex = root.querySelector<HTMLInputElement>(".gs-appearance-color-hex");
+    const swatch = root.querySelector<HTMLElement>(".gs-appearance-color-custom");
+    if (!picker || !hex || !swatch) throw new Error("no custom colour controls");
+    return { picker, hex, swatch };
+  };
+
+  it("applies a colour from the picker, stored as hex", () => {
+    const sheet = open();
+    const { picker, swatch } = controls(sheet.root);
+    picker.value = "#3366ff";
+    picker.dispatchEvent(new Event("input"));
+    expect(sheet.changes.at(-1)).toEqual({ icon: "terminal", color: "#3366ff" });
+    expect(swatch.hasClass("gs-appearance-selected")).toBe(true);
+    expect(swatch.style.getPropertyValue("--gs-session-color")).toBe("#3366ff");
+  });
+
+  it("applies a typed hex once it is one, and flags one that is not", () => {
+    const sheet = open();
+    const { hex } = controls(sheet.root);
+    hex.value = "#36";
+    hex.dispatchEvent(new Event("input"));
+    expect(sheet.changes).toEqual([]);
+    expect(hex.hasClass("gs-appearance-color-hex-invalid")).toBe(true);
+
+    hex.value = "#36f";
+    hex.dispatchEvent(new Event("input"));
+    expect(sheet.changes.at(-1)?.color).toBe("#3366ff");
+    expect(hex.hasClass("gs-appearance-color-hex-invalid")).toBe(false);
+  });
+
+  it("tints the icon grid with the custom colour", () => {
+    const sheet = open({ icon: "terminal", color: "#3366ff" });
+    const cell = sheet.root.querySelector<HTMLElement>(".gs-appearance-icon");
+    expect(cell?.hasClass("gs-terminal-color-custom")).toBe(true);
+    expect(cell?.style.getPropertyValue("--gs-session-color")).toBe("#3366ff");
+    expect(controls(sheet.root).hex.value).toBe("#3366ff");
+  });
+
+  it("lets go of the custom colour when a palette colour is picked", () => {
+    const sheet = open({ icon: "terminal", color: "#3366ff" });
+    sheet.root.querySelector<HTMLElement>('[aria-label="Green"]')?.click();
+    const { swatch, hex } = controls(sheet.root);
+    expect(sheet.changes.at(-1)?.color).toBe("green");
+    expect(swatch.hasClass("gs-appearance-selected")).toBe(false);
+    expect(hex.value).toBe("");
+  });
+});
+
 describe("the icon search", () => {
   it("shows the curated pool as suggestions while nothing is typed", () => {
     const sheet = open();

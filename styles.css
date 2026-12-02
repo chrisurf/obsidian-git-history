@@ -2873,6 +2873,14 @@
   color: var(--color-pink);
 }
 
+/* A colour picked freely is the one tint that does not follow the theme; the
+   value comes in through a variable set on the element, never an inline
+   colour. */
+.gs-terminal-tab.gs-terminal-color-custom,
+.gs-terminal-tab.gs-terminal-color-custom:hover {
+  color: var(--gs-session-color);
+}
+
 /* Narrow pane: a column of icons on the right would leave nothing for the
    terminal, so the strip lies down above it instead. */
 .gs-terminal-narrow {
@@ -3262,6 +3270,50 @@
   background: var(--color-pink);
 }
 
+/* "Custom" is a colour wheel until a colour is picked, then that colour. The
+   native picker lies invisibly over it, so the swatch opens the system's own
+   colour dialog without the browser's square input showing. */
+.gs-appearance-color-custom {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  background: conic-gradient(
+    hsl(0deg 80% 60%),
+    hsl(60deg 80% 55%),
+    hsl(120deg 60% 50%),
+    hsl(180deg 70% 50%),
+    hsl(240deg 70% 60%),
+    hsl(300deg 70% 60%),
+    hsl(360deg 80% 60%)
+  );
+}
+
+.gs-appearance-color.gs-terminal-color-custom {
+  background: var(--gs-session-color);
+}
+
+.gs-appearance-color-picker {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: none;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.gs-appearance-color-hex {
+  width: 6.5em;
+  height: 26px;
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-smaller);
+}
+
+.gs-appearance-color-hex.gs-appearance-color-hex-invalid {
+  border-color: var(--color-red);
+}
+
 /* Searches every icon Obsidian has; the pool below it is what shows while it
    is empty. */
 .gs-appearance-icon-search {
@@ -3338,6 +3390,10 @@
 
 .gs-appearance-icon.gs-terminal-color-pink {
   color: var(--color-pink);
+}
+
+.gs-appearance-icon.gs-terminal-color-custom {
+  color: var(--gs-session-color);
 }
 
 .gs-appearance-icon svg {

@@ -4,7 +4,7 @@ import type { TerminalSessionManager } from "../terminal/session-manager";
 import type GitHistoryPlugin from "../main";
 import { promptText } from "../utils/prompt";
 import { SessionAppearanceModal, registeredIcons } from "../components/session-appearance-modal";
-import { colorClass, resolveIcon } from "../terminal/session-appearance";
+import { colorClass, colorProps, resolveIcon } from "../terminal/session-appearance";
 import { TerminalSearchBar } from "../components/terminal-search-bar";
 import { asVoid } from "../utils/async";
 
@@ -171,6 +171,7 @@ export class TerminalView extends ItemView {
 
       const tint = colorClass(entry.color);
       if (tint) tab.addClass(tint);
+      tab.setCssProps(colorProps(entry.color));
 
       const icon = tab.createSpan("gs-terminal-tab-icon");
       setIcon(icon, resolveIcon(entry.icon, known));
