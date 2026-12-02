@@ -168,3 +168,50 @@ describe("paths in diffs", () => {
     expect(files.map((f) => f.path)).toEqual(['say "hi".md']);
   });
 });
+
+describe("diff details", () => {
+  it("marks the line that has no newline at the end of the file", async () => {
+    const repo = makeRepo({ commit: true });
+    commitFile(repo, "n.md", "a\nb");
+    writeFileSync(join(repo, "n.md"), "a\nb\n");
+    const service = new GitService(repo);
+    const [diff] = await service.parseDiff(await service.diff(["n.md"]));
+    const lines = diff.hunks[0].lines;
+    expect(lines.find((l) => l.type === "del")).toMatchObject({ content: "b", noEol: true });
+    expect(lines.find((l) => l.type === "add")?.noEol).toBeUndefined();
+    expect(lines.find((l) => l.type === "context")?.noEol).toBeUndefined();
+  });
+
+  it("reads the combined diff of a file with merge conflicts", async () => {
+    const repo = makeRepo({ commit: true });
+    commitFile(repo, "c.md", "top\nmiddle\nend\n");
+    git(repo, "checkout", "-qb", "side");
+    writeFileSync(join(repo, "c.md"), "top\ntheirs\nend\n");
+    git(repo, "commit", "-qam", "theirs");
+    git(repo, "checkout", "-q", "main");
+    writeFileSync(join(repo, "c.md"), "top\nours\nend\n");
+    git(repo, "commit", "-qam", "ours");
+    try {
+      git(repo, "merge", "-q", "side");
+    } catch {
+      // The conflict is the point.
+    }
+    const service = new GitService(repo);
+    const raw = await service.diff(["c.md"]);
+    expect(raw).toMatch(/^diff --cc /);
+
+    const diffs = await service.parseDiff(raw);
+    expect(diffs).toHaveLength(1);
+    expect(diffs[0].path).toBe("c.md");
+    const lines = diffs[0].hunks[0].lines;
+    // Against our side: "ours" stays, the markers and "theirs" come in.
+    expect(lines.filter((l) => l.type === "add").map((l) => l.content)).toEqual([
+      "<<<<<<< HEAD",
+      "=======",
+      "theirs",
+      ">>>>>>> side",
+    ]);
+    expect(lines.filter((l) => l.type === "del")).toEqual([]);
+    expect(lines.find((l) => l.content === "ours")?.type).toBe("context");
+  });
+});

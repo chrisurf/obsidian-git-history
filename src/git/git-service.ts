@@ -714,12 +714,21 @@ export class GitService {
 
   async parseDiff(raw: string): Promise<FileDiff[]> {
     const files: FileDiff[] = [];
-    const fileSections = raw.split(/^diff --git /m).filter(Boolean);
+    const fileSections = raw
+      .split(/^(?=diff --(?:git|cc|combined) )/m)
+      .filter((s) => s.startsWith("diff --"));
 
     for (const section of fileSections) {
       const lines = section.split("\n");
-      const paths = diffPaths(lines);
+      // `diff --cc` is what git prints for a file with merge conflicts: a
+      // combined diff against every parent, one prefix column per parent.
+      const combined = !lines[0].startsWith("diff --git ");
+      lines[0] = lines[0].replace(/^diff --(?:git|cc|combined) /, "");
+      const paths = combined ? combinedPaths(lines) : diffPaths(lines);
       if (!paths) continue;
+      // The first hunk header has one more @ than the file has parents.
+      const firstHunk = lines.find((l) => l.startsWith("@@"));
+      const parentCount = combined ? (firstHunk?.match(/^@+/)?.[0].length ?? 3) - 1 : 1;
 
       const { oldPath, newPath } = paths;
       const binary = lines.some((l) => l.startsWith("Binary files"));
@@ -744,7 +753,9 @@ export class GitService {
           else if (line.startsWith("old mode ")) oldMode = line.slice("old mode ".length).trim();
           else if (line.startsWith("new mode ")) newMode = line.slice("new mode ".length).trim();
         }
-        const hunkMatch = line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)/);
+        const hunkMatch = combined
+          ? line.match(/^@{3,} -(\d+)(?:,(\d+))? (?:-\d+(?:,\d+)? )+\+(\d+)(?:,(\d+))? @{3,}(.*)/)
+          : line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)/);
         if (hunkMatch) {
           if (currentHunk) hunks.push(currentHunk);
           oldLine = parseInt(hunkMatch[1]);
@@ -760,6 +771,39 @@ export class GitService {
           continue;
         }
         if (!currentHunk) continue;
+        if (line.startsWith("\\")) {
+          // "\ No newline at end of file" describes the line before it. A diff
+          // that only adds the final newline changes nothing else, and without
+          // this it read as two identical lines.
+          const last = currentHunk.lines[currentHunk.lines.length - 1];
+          if (last) last.noEol = true;
+          continue;
+        }
+        if (combined) {
+          // One prefix column per parent. Shown against the first parent —
+          // the branch being merged into — which is what the file was before.
+          const prefix = line.slice(0, parentCount);
+          const content = line.slice(parentCount);
+          if (prefix.length < parentCount || /[^ +-]/.test(prefix)) continue;
+          if (prefix.includes("-")) {
+            // Not in the result. Only lines the first parent had are deleted
+            // from its point of view; the rest were never there.
+            if (prefix[0] !== "-") continue;
+            currentHunk.lines.push({ type: "del", content, oldLineNo: oldLine++ });
+            deletions++;
+          } else if (prefix[0] === "+") {
+            currentHunk.lines.push({ type: "add", content, newLineNo: newLine++ });
+            additions++;
+          } else {
+            currentHunk.lines.push({
+              type: "context",
+              content,
+              oldLineNo: oldLine++,
+              newLineNo: newLine++,
+            });
+          }
+          continue;
+        }
         if (line.startsWith("+")) {
           currentHunk.lines.push({
             type: "add",
@@ -1010,6 +1054,13 @@ function diffPaths(lines: string[]): { oldPath: string; newPath: string } | null
     return { oldPath: oldPath ?? newPath ?? "", newPath: newPath ?? oldPath ?? "" };
   }
   return headerPaths(lines[0] ?? "");
+}
+
+/** A combined diff names one path, in its header and on its `---`/`+++` lines. */
+function combinedPaths(lines: string[]): { oldPath: string; newPath: string } {
+  const fromLines = diffPaths(["", ...lines.slice(1)]);
+  const path = fromLines?.newPath || unquoteCPath(lines[0]);
+  return { oldPath: path, newPath: path };
 }
 
 /** A `---`/`+++` name: null for /dev/null, the path without its prefix otherwise. */

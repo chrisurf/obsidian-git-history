@@ -98,6 +98,9 @@ export interface DiffLine {
   content: string;
   oldLineNo?: number;
   newLineNo?: number;
+  /** The file ends with this line and no newline after it — git's
+      "\ No newline at end of file", which belongs to the line before it. */
+  noEol?: boolean;
 }
 
 export interface FileDiff {
