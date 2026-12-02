@@ -17,7 +17,7 @@ import { buildFileTree, collectDirPaths, collectItems } from "../utils/file-tree
 import { CommitFileList } from "./commit-file-list";
 import type { CommitFile } from "./commit-file-list";
 import type { TreeNode } from "../utils/file-tree";
-import { confirmChoice, promptText } from "../utils/prompt";
+import { confirmChoice } from "../utils/prompt";
 import { resolveTemplate } from "../utils/template";
 import { commitButtonState } from "../store/commit-action";
 import type { CommitAction, CommitButtonState } from "../store/commit-action";
@@ -485,8 +485,14 @@ export class SourceControlView extends ItemView {
     menu.addSeparator();
     menu.addItem((i) =>
       i
-        .setTitle("Switch branch...")
+        .setTitle("Switch or create branch...")
         .setIcon("git-branch")
+        .onClick(() => void this.plugin.openBranchSwitcher()),
+    );
+    menu.addItem((i) =>
+      i
+        .setTitle("Merge or delete branch...")
+        .setIcon("git-merge")
         .onClick(async () => {
           await this.showBranchMenu(event);
         }),
@@ -504,61 +510,6 @@ export class SourceControlView extends ItemView {
     await this.store.refreshBranches();
     const menu = new Menu();
     const localBranches = this.store.branches.filter((b) => !b.remote);
-    const remoteBranches = this.store.branches.filter((b) => b.remote);
-    for (const b of localBranches) {
-      menu.addItem((i) => {
-        i.setTitle(`${b.current ? "✓ " : "  "}${b.name}`);
-        i.setIcon("git-branch");
-        if (!b.current) {
-          i.onClick(async () => {
-            try {
-              await this.store.runTask(`Switching to ${b.name}`, () => this.git.checkout(b.name));
-              await this.store.refresh();
-              new Notice(`Switched to ${b.name}`);
-            } catch (e: unknown) {
-              new Notice(`${e instanceof Error ? e.message : String(e)}`);
-            }
-          });
-        }
-      });
-    }
-    if (remoteBranches.length > 0) {
-      menu.addSeparator();
-      for (const b of remoteBranches) {
-        menu.addItem((i) => {
-          i.setTitle(`  ${b.name}`);
-          i.setIcon("globe");
-          i.onClick(async () => {
-            try {
-              const local = b.name.replace(/^[^/]+\//, "");
-              await this.store.runTask(`Checking out ${local}`, () => this.git.checkout(local));
-              await this.store.refresh();
-              new Notice(`Switched to ${local}`);
-            } catch (e: unknown) {
-              new Notice(`${e instanceof Error ? e.message : String(e)}`);
-            }
-          });
-        });
-      }
-    }
-    menu.addSeparator();
-    menu.addItem((i) =>
-      i
-        .setTitle("+ create new branch...")
-        .setIcon("plus")
-        .onClick(async () => {
-          const name = await promptText(this.app, "New branch name:");
-          if (name) {
-            try {
-              await this.store.runTask("Creating branch", () => this.git.createBranch(name));
-              await this.store.refresh();
-              new Notice(`Branch '${name}' created and checked out`);
-            } catch (e: unknown) {
-              new Notice(`${e instanceof Error ? e.message : String(e)}`);
-            }
-          }
-        }),
-    );
     menu.addItem((i) =>
       i
         .setTitle("Delete branch...")
