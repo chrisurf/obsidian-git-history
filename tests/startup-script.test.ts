@@ -32,9 +32,9 @@ describe("no script", () => {
    * or the setting quietly changes what kind of shell you get.
    */
   it("asks for the same shell the backends used to build", () => {
-    expect(shellCommand("/bin/zsh", "mac", true, NO_INJECTION).args).toEqual(["-il"]);
-    expect(shellCommand("/bin/zsh", "mac", false, NO_INJECTION).args).toEqual(["-i"]);
-    expect(shellCommand("powershell.exe", "win", false, NO_INJECTION).args).toEqual([]);
+    expect(shellCommand("/bin/zsh", true, NO_INJECTION).args).toEqual(["-il"]);
+    expect(shellCommand("/bin/zsh", false, NO_INJECTION).args).toEqual(["-i"]);
+    expect(shellCommand("powershell.exe", false, NO_INJECTION).args).toEqual([]);
   });
 });
 
@@ -86,7 +86,7 @@ describe("zsh", () => {
   });
 
   it("keeps the login shell it always started", () => {
-    expect(shellCommand("/bin/zsh", "mac", true, injection).args).toEqual(["-il"]);
+    expect(shellCommand("/bin/zsh", true, injection).args).toEqual(["-il"]);
   });
 });
 
@@ -107,7 +107,7 @@ describe("bash", () => {
    */
   it("gives up the login flag and reads the login files itself", () => {
     expect(injection.login).toBe(false);
-    expect(shellCommand("/bin/bash", "mac", true, injection).args).toEqual([
+    expect(shellCommand("/bin/bash", true, injection).args).toEqual([
       "--rcfile",
       `${DIR}/bashrc`,
       "-i",
@@ -122,6 +122,23 @@ describe("bash", () => {
 });
 
 /**
+ * Whether a shell gets -i depends on the shell, not on the platform: Git Bash
+ * on Windows runs on pipes, and without -i it is not interactive and ignores
+ * --rcfile. Only cmd.exe and PowerShell have no such flag.
+ */
+describe("the interactive flag on Windows", () => {
+  it("is given to Git Bash, and to nothing that has no -i", () => {
+    const bash = "C:\\Program Files\\Git\\bin\\bash.exe";
+    expect(shellCommand(bash, false, inject(bash))).toEqual({
+      file: bash,
+      args: ["--rcfile", `${DIR}/bashrc`, "-i"],
+    });
+    expect(shellCommand("C:\\Windows\\System32\\cmd.exe", false, NO_INJECTION).args).toEqual([]);
+    expect(shellCommand("pwsh.exe", false, NO_INJECTION).args).toEqual([]);
+  });
+});
+
+/**
  * bash reads a long option only while it has seen no single-character one, so
  * `-i --rcfile x` starts a shell that ignores the file — an injection that
  * fails by doing nothing at all, which is the failure this whole file is
@@ -130,9 +147,9 @@ describe("bash", () => {
 describe("the order the flags go in", () => {
   it("puts the injection before the interactive flag", () => {
     const bash = inject("/bin/bash");
-    expect(shellCommand("/bin/bash", "mac", true, bash).args[0]).toBe("--rcfile");
+    expect(shellCommand("/bin/bash", true, bash).args[0]).toBe("--rcfile");
     const fish = inject("/usr/bin/fish");
-    expect(shellCommand("/usr/bin/fish", "mac", true, fish).args).toEqual([
+    expect(shellCommand("/usr/bin/fish", true, fish).args).toEqual([
       "-C",
       `source '${DIR}/startup.fish'`,
       "-il",
@@ -174,7 +191,7 @@ describe("a plain posix shell", () => {
    */
   it("gives up the login flag and reads the login files itself", () => {
     expect(injection.login).toBe(false);
-    expect(shellCommand("/bin/dash", "mac", true, injection).args).toEqual(["-i"]);
+    expect(shellCommand("/bin/dash", true, injection).args).toEqual(["-i"]);
     const rc = file(injection, "shrc");
     expect(rc.indexOf("/etc/profile")).toBeLessThan(rc.indexOf('"$HOME/.profile"'));
     expect(rc.indexOf('"$HOME/.profile"')).toBeLessThan(rc.indexOf('. "$ENV"'));

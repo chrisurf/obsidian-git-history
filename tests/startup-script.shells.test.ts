@@ -53,7 +53,7 @@ function run(shell: string, home: Home, probe: string): string {
   const injection = injectionFor({ shell, script: SCRIPT, dir, env: {} });
   for (const file of injection.files) writeFileSync(join(dir, file.name), file.content);
 
-  const command = shellCommand(shell, "mac", true, injection);
+  const command = shellCommand(shell, true, injection);
   const result = spawnSync(command.file, [...command.args], {
     input: probe,
     encoding: "utf8",

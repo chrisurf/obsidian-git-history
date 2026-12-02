@@ -19,7 +19,7 @@
  * by the session manager, which owns the directory they go into.
  */
 import { joinPath } from "../utils/node-api";
-import type { PlatformName, ShellCommand } from "./pty-backend";
+import type { ShellCommand } from "./pty-backend";
 
 /** How the script got in, or that there is none. */
 export type InjectionMethod = "none" | "rc" | "stdin";
@@ -380,15 +380,20 @@ export function injectionFor(opts: StartupOptions): StartupInjection {
  */
 export function shellCommand(
   shell: string,
-  platform: PlatformName,
   tty: boolean,
   injection: StartupInjection,
 ): ShellCommand {
-  // cmd.exe and PowerShell have no -i, and without a pty there is nothing
-  // interactive to ask for anyway.
-  if (platform === "win") return { file: shell, args: [...injection.args] };
+  // cmd.exe and PowerShell have no -i. Every other shell needs it, on Windows
+  // too: Git Bash on plain pipes is not interactive unless told so, and a
+  // non-interactive bash ignores --rcfile.
+  if (NO_INTERACTIVE_FLAG.includes(shellName(shell))) {
+    return { file: shell, args: [...injection.args] };
+  }
   return { file: shell, args: [...injection.args, tty && injection.login ? "-il" : "-i"] };
 }
+
+/** Shells that take no `-i`, and would fail to start if given one. */
+const NO_INTERACTIVE_FLAG: readonly string[] = ["cmd", "pwsh", "powershell"];
 
 /** "zsh" out of "/bin/zsh" or "C:\\…\\pwsh.exe". */
 function shellName(shell: string): string {

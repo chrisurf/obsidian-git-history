@@ -190,7 +190,7 @@ export class TerminalSessionManager extends Events {
     const selected = await this.chooseBackend();
     const tty = selected.spec.capabilities.tty;
     const injection = await this.prepareStartup(id, shell);
-    const command = shellCommand(shell, this.platform(), tty, injection);
+    const command = shellCommand(shell, tty, injection);
     const { file, args } = selected.spec.command(selected.interpreter, command);
     return {
       spec: selected.spec,
