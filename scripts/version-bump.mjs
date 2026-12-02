@@ -10,6 +10,13 @@ const pkg = JSON.parse(readFileSync("package.json", "utf8"));
 pkg.version = version;
 writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
 
+// The lockfile repeats the version twice, and npm only rewrites it on the next
+// install — so without this it stayed at whatever release last ran one.
+const lock = JSON.parse(readFileSync("package-lock.json", "utf8"));
+lock.version = version;
+if (lock.packages?.[""]) lock.packages[""].version = version;
+writeFileSync("package-lock.json", JSON.stringify(lock, null, 2) + "\n");
+
 const manifest = JSON.parse(readFileSync("manifest.json", "utf8"));
 manifest.version = version;
 writeFileSync("manifest.json", JSON.stringify(manifest, null, 2) + "\n");
