@@ -628,12 +628,12 @@ export class GitService {
       //
       // The full refname decides local or remote: a slash in the short name
       // says nothing, `feature/foo` has one too.
-      "--format=%(refname)%00%(HEAD)%00%(upstream:short)%00%(upstream:track,nobracket)",
+      "--format=%(refname)%00%(HEAD)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(committerdate:unix)",
     ]);
     const result: BranchInfo[] = [];
     for (const line of out.split("\n")) {
       if (!line.trim()) continue;
-      const [refname, head, tracking, trackInfo] = line.split("\0");
+      const [refname, head, tracking, trackInfo, date] = line.split("\0");
       const isRemote = refname.startsWith("refs/remotes/");
       const name = isRemote
         ? refname.substring("refs/remotes/".length)
@@ -655,13 +655,71 @@ export class GitService {
         tracking: tracking || undefined,
         ahead,
         behind,
+        lastCommit: date ? parseInt(date) || undefined : undefined,
       });
     }
     return result;
   }
 
+  /**
+   * Local branches in the order they were last switched to, most recent
+   * first, read from HEAD's reflog ("checkout: moving from a to b").
+   *
+   * An empty list where there is no reflog yet — a fresh clone, or
+   * core.logAllRefUpdates off — rather than an error: the order is a
+   * convenience, not something to fail over.
+   */
+  async recentBranches(limit = 200): Promise<string[]> {
+    let out: string;
+    try {
+      out = await this.exec(["log", "-g", "--format=%gs", `-n${limit}`, "HEAD", "--"]);
+    } catch {
+      return [];
+    }
+    const seen = new Set<string>();
+    const order: string[] = [];
+    for (const line of out.split("\n")) {
+      const m = /^checkout: moving from (.+) to (.+)$/.exec(line.trim());
+      if (!m) continue;
+      for (const name of [m[2], m[1]]) {
+        if (!seen.has(name)) {
+          seen.add(name);
+          order.push(name);
+        }
+      }
+    }
+    return order;
+  }
+
   async checkout(branch: string): Promise<void> {
     await this.enqueue(() => this.exec(["checkout", branch]));
+  }
+
+  /**
+   * Switches to a local branch. `--` after the name keeps a branch that is
+   * also a file name from being read as a path to restore.
+   */
+  async switchBranch(name: string): Promise<void> {
+    await this.enqueue(() => this.exec(["checkout", name, "--"]));
+  }
+
+  /**
+   * Checks a remote branch out as a local branch of the same name that
+   * tracks it, instead of landing in a detached HEAD on `origin/foo`.
+   *
+   * When a local branch of that name exists already, it is switched to
+   * rather than created a second time.
+   */
+  async checkoutRemoteBranch(remoteBranch: string, remote: string): Promise<string> {
+    const local = remoteBranch.substring(remote.length + 1);
+    await this.enqueue(async () => {
+      const exists = await this.exec(["rev-parse", "--verify", "--quiet", `refs/heads/${local}`])
+        .then(() => true)
+        .catch(() => false);
+      if (exists) await this.exec(["checkout", local, "--"]);
+      else await this.exec(["checkout", "--track", "-b", local, `refs/remotes/${remoteBranch}`]);
+    });
+    return local;
   }
 
   async createBranch(name: string, from?: string): Promise<void> {

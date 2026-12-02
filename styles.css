@@ -2540,6 +2540,102 @@
 .git-sb-branch {
   font-size: 12px;
 }
+.git-sb-branch-target {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px;
+  border-radius: var(--radius-s);
+}
+.git-sb-branch-target:hover {
+  background-color: var(--background-modifier-hover);
+}
+
+/* Branch switcher: a quick pick in the style of the command palette. */
+.gs-branch-switcher .suggestion-item.gs-bs-item {
+  padding: 0;
+}
+.gs-bs-group {
+  padding: 8px 12px 4px;
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-faint);
+  border-top: 1px solid var(--background-modifier-border);
+}
+.gs-bs-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  min-width: 0;
+}
+.gs-branch-switcher .suggestion-item.is-selected .gs-bs-row {
+  background-color: var(--background-modifier-hover);
+}
+.gs-branch-switcher .suggestion-item.is-selected .gs-bs-group {
+  background-color: var(--background-primary);
+}
+.gs-bs-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--text-muted);
+}
+.gs-bs-icon svg {
+  width: 16px;
+  height: 16px;
+}
+.gs-bs-current .gs-bs-icon {
+  color: var(--color-green);
+}
+.gs-bs-main {
+  flex: 1;
+  min-width: 0;
+}
+.gs-bs-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gs-bs-name .suggestion-highlight {
+  color: var(--text-accent);
+  font-weight: var(--font-bold);
+}
+.gs-bs-badge {
+  margin-left: 8px;
+  padding: 1px 6px;
+  border-radius: var(--radius-s);
+  font-size: var(--font-ui-smaller);
+  color: var(--color-green);
+  background-color: rgb(var(--color-green-rgb), 0.15);
+}
+.gs-bs-sub {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+.gs-bs-error {
+  color: var(--text-error);
+}
+.gs-bs-invalid .gs-bs-icon {
+  color: var(--text-error);
+}
+.gs-bs-meta {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-faint);
+}
+.gs-bs-tracking {
+  font-family: var(--font-monospace);
+}
+.gs-bs-sync {
+  display: inline-flex;
+  gap: 4px;
+  color: var(--text-accent);
+}
 .git-sb-sync {
   font-size: 11px;
   color: var(--gs-accent);

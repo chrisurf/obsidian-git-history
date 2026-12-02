@@ -20,6 +20,14 @@ import { StatusBarController } from "./components/status-bar";
 import { WhatsNewModal } from "./components/whats-new-modal";
 import { TerminalSetupModal } from "./components/terminal-setup-modal";
 import { GitIdentityModal } from "./components/git-identity-modal";
+import { BranchSwitcherModal } from "./components/branch-switcher";
+import {
+  buildBranchEntries,
+  branchNameProblem,
+  explainSwitchError,
+  suggestBranchName,
+} from "./utils/branch-list";
+import { promptText } from "./utils/prompt";
 import type { IdentityPromptReason } from "./components/git-identity-modal";
 import { isComplete, isMissingIdentityError } from "./git/git-identity";
 import { GitHistorySettingTab } from "./settings";
@@ -231,6 +239,12 @@ export default class GitHistoryPlugin extends Plugin {
     });
 
     this.addCommand({
+      id: "switch-branch",
+      name: "Switch branch…",
+      callback: () => void this.openBranchSwitcher(),
+    });
+
+    this.addCommand({
       id: "open-graph",
       name: "Open Git graph",
       callback: () => this.openGraphView(),
@@ -409,6 +423,72 @@ export default class GitHistoryPlugin extends Plugin {
     // asking here is the difference between a working vault and a Commit
     // button that fails on its first use.
     void this.ensureIdentity();
+  }
+
+  /**
+   * Opens the branch quick pick: switch to a local or remote branch, or
+   * create a new one, from wherever you are — the status bar's branch name
+   * and the "Switch branch" command both land here.
+   */
+  async openBranchSwitcher(mode: "switch" | "base" = "switch"): Promise<void> {
+    if (!this.store.branch) {
+      new Notice("Not a Git repository");
+      return;
+    }
+    const [, recent] = await Promise.all([this.store.refreshBranches(), this.git.recentBranches()]);
+    const entries = buildBranchEntries(this.store.branches, recent, {
+      allRemotes: mode === "base",
+    });
+    new BranchSwitcherModal(
+      this.app,
+      entries,
+      {
+        switchTo: async (branch) => {
+          await this.runBranchChange(`Switching to ${branch.name}`, async () => {
+            if (branch.remote) return this.git.checkoutRemoteBranch(branch.name, branch.remote);
+            await this.git.switchBranch(branch.name);
+            return branch.name;
+          });
+        },
+        create: async (name, from) => {
+          await this.runBranchChange(`Creating ${name}`, async () => {
+            await this.git.createBranch(name, from);
+            return name;
+          });
+        },
+        promptAndCreate: async (from) => {
+          const label = from ? `New branch from ${from}` : "New branch name";
+          let input = await promptText(this.app, label, "feature/my-change");
+          while (input !== null) {
+            const name = suggestBranchName(input);
+            const problem = branchNameProblem(name);
+            if (!problem) {
+              await this.runBranchChange(`Creating ${name}`, async () => {
+                await this.git.createBranch(name, from);
+                return name;
+              });
+              return;
+            }
+            new Notice(`“${name}”: ${problem}`);
+            input = await promptText(this.app, label, name);
+          }
+        },
+        pickBase: () => void this.openBranchSwitcher("base"),
+      },
+      mode,
+    ).open();
+  }
+
+  /** Runs a switch or create, refreshes everything, and says where you are now. */
+  private async runBranchChange(label: string, fn: () => Promise<string>): Promise<void> {
+    try {
+      const name = await this.store.runTask(label, fn);
+      await this.store.refresh();
+      await this.store.refreshBranches();
+      new Notice(`Switched to ${name}`);
+    } catch (e: unknown) {
+      new Notice(explainSwitchError(e instanceof Error ? e.message : String(e)), 8000);
+    }
   }
 
   async openSourceControlView(): Promise<void> {

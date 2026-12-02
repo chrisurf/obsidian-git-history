@@ -31,10 +31,20 @@ export class StatusBarController {
     this.spinnerEl.addClass("gs-hidden");
     setIcon(this.spinnerEl, "loader");
 
-    const branchIcon = this.el.createSpan("git-sb-icon");
+    // The branch name is its own target: a click there opens the branch
+    // switcher, a click anywhere else in the item still opens the panel.
+    const branchTarget = this.el.createSpan("git-sb-branch-target");
+    branchTarget.setAttribute("aria-label", "Switch branch");
+    branchTarget.setAttribute("data-tooltip-position", "top");
+    branchTarget.addEventListener("click", (e) => {
+      e.stopPropagation();
+      void this.plugin.openBranchSwitcher();
+    });
+
+    const branchIcon = branchTarget.createSpan("git-sb-icon");
     setIcon(branchIcon, "git-branch");
 
-    this.branchEl = this.el.createSpan("git-sb-branch");
+    this.branchEl = branchTarget.createSpan("git-sb-branch");
     this.branchEl.setText("...");
 
     this.syncEl = this.el.createSpan("git-sb-sync");

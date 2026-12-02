@@ -62,6 +62,8 @@ export interface BranchInfo {
   tracking?: string;
   ahead: number;
   behind: number;
+  /** Committer date of the branch tip, in seconds since the epoch. */
+  lastCommit?: number;
 }
 
 export interface RemoteInfo {
