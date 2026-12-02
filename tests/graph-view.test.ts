@@ -533,6 +533,24 @@ describe("GraphView — file history filter", () => {
     expect(readRows(h.tbody).length, "the whole log replaced the file history").toBe(3);
   });
 
+  it("draws a file's history as one connected line", async () => {
+    const h = await mount();
+    const git = (h.view as unknown as { git: { log: (o?: { file?: string }) => unknown } }).git;
+    // `--follow` keeps the real parents, which are commits that did not touch the file.
+    git.log = async () => [0, 5, 9].map((i) => ({ ...h.commits[i], parents: [`unlisted${i}`] }));
+
+    h.view.setPathFilter("notes/Testing.md");
+    await settle();
+
+    const visible = (sel: string): Element[] =>
+      [...h.view.contentEl.querySelectorAll(sel)].filter(
+        (el) => !el.classList.contains("gs-hidden"),
+      );
+    const xs = new Set(visible("circle").map((c) => c.getAttribute("cx")));
+    expect(xs.size, "the commits were spread over a staircase of lanes").toBe(1);
+    expect(visible("path").length).toBe(2);
+  });
+
   it("ignores a file history that arrives after a newer request", async () => {
     const h = await mount();
     const pending: ((c: CommitInfo[]) => void)[] = [];

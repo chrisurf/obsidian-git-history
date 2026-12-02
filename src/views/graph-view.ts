@@ -388,7 +388,9 @@ export class GraphView extends ItemView {
   }
 
   private rebuildGraph(): void {
-    const result = computeGraphLayout(this.shownCommits);
+    // A file's history lists only the commits that touched the file, not their
+    // parents, so it is drawn as the single line it is.
+    const result = computeGraphLayout(this.shownCommits, { linear: this.pathFilter !== null });
     this.nodes = result.nodes;
     this.edges = result.edges;
     this.maxColumns = result.maxColumns;
@@ -453,9 +455,13 @@ export class GraphView extends ItemView {
     const visRowOf = new Map<number, number>();
     for (let i = 0; i < visibleRows.length; i++) visRowOf.set(visibleRows[i], i + offset);
 
+    // An edge to a parent beyond the loaded commits ends one row past the last
+    // one, so the lane visibly runs off the bottom. Under a search the rows in
+    // between are gone and there is no bottom to run to.
+    const pastEnd = this.filteredIndices ? undefined : visibleRows.length + offset;
     for (const edge of this.edges) {
       const fromVis = visRowOf.get(edge.fromRow);
-      const toVis = visRowOf.get(edge.toRow);
+      const toVis = edge.toRow >= this.nodes.length ? pastEnd : visRowOf.get(edge.toRow);
       if (fromVis === undefined || toVis === undefined) continue;
 
       const renderEdge: RenderEdge = {

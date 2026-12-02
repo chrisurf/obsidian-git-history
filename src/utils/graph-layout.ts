@@ -2,8 +2,38 @@ import { CommitInfo, GraphNode, GraphEdge, GraphData } from "../types";
 
 const BRANCH_COLORS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 
-export function computeGraphLayout(commits: CommitInfo[]): GraphData {
+export interface GraphLayoutOptions {
+  /**
+   * Lays the commits out as one line, each the parent of the one above it.
+   *
+   * For a file's history: `git log --follow` lists only the commits that
+   * touched the file and does not rewrite their parents, so the real parents
+   * are almost never in the list. Laid out by those, every commit opened a
+   * lane that nothing ever closed — a diagonal staircase of dots without a
+   * single edge between them.
+   */
+  linear?: boolean;
+}
+
+/**
+ * Assigns each commit a lane and the edges to its parents.
+ *
+ * A parent that is not in the list — older than the loaded window — keeps its
+ * lane to the end, and its edge runs to `commits.length`, one row past the
+ * last: the branch continues below what is loaded. Reserving the lane without
+ * drawing anything left empty columns that pushed later commits sideways for
+ * no visible reason.
+ */
+export function computeGraphLayout(
+  commits: CommitInfo[],
+  options: GraphLayoutOptions = {},
+): GraphData {
   if (commits.length === 0) return { nodes: [], edges: [], maxColumns: 0 };
+
+  const parentsAt = (row: number): readonly string[] => {
+    if (!options.linear) return commits[row].parents;
+    return row + 1 < commits.length ? [commits[row + 1].hash] : [];
+  };
 
   const commitIndex = new Map<string, number>();
   commits.forEach((c, i) => commitIndex.set(c.hash, i));
@@ -66,8 +96,9 @@ export function computeGraphLayout(commits: CommitInfo[]): GraphData {
 
     freeLane(col);
 
-    for (let pi = 0; pi < commit.parents.length; pi++) {
-      const parentHash = commit.parents[pi];
+    const parents = parentsAt(row);
+    for (let pi = 0; pi < parents.length; pi++) {
+      const parentHash = parents[pi];
       let parentLane = findLane(parentHash);
 
       if (parentLane === -1) {
@@ -87,22 +118,14 @@ export function computeGraphLayout(commits: CommitInfo[]): GraphData {
 
       parentColumns.push(parentLane);
 
-      const parentRow = commitIndex.get(parentHash);
-      if (parentRow !== undefined) {
-        edges.push({
-          fromRow: row,
-          fromCol: col,
-          toRow: parentRow,
-          toCol: parentLane,
-          color: pi === 0 ? color : commitColors.get(parentHash) || color,
-        });
-      }
-    }
-
-    if (commit.parents.length === 0 && col >= 0 && col < activeLanes.length) {
-      if (activeLanes[col] === null) {
-        // keep lane free
-      }
+      edges.push({
+        fromRow: row,
+        fromCol: col,
+        // Past the last row when the parent is not loaded: see above.
+        toRow: commitIndex.get(parentHash) ?? commits.length,
+        toCol: parentLane,
+        color: pi === 0 ? color : commitColors.get(parentHash) || color,
+      });
     }
 
     nodes.push({
