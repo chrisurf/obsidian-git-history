@@ -90,6 +90,8 @@ interface ShellStartup {
   /** Name the settings script itself is written under. */
   scriptFile: string;
   login: boolean;
+  /** The script as it goes into its file, where the shell needs it changed. */
+  scriptContent?: (script: string) => string;
   build(ctx: StartupContext): BuiltInjection;
 }
 
@@ -300,17 +302,35 @@ const POWERSHELL: ShellStartup = {
   }),
 };
 
+/**
+ * cmd.exe is typed a line that runs the file, and three things about that line
+ * and that file are cmd's own.
+ *
+ * The path goes in through a variable rather than as text: cmd expands `%` in
+ * whatever it is typed, and there is no escape for it at the prompt (`%%` is
+ * a batch-file spelling), so a `%` in the temp path would be read as a
+ * variable. A variable's value is expanded once and then left alone. No `call`
+ * either, which would expand it a second time; at the prompt a batch file
+ * returns without it.
+ *
+ * The file is written as UTF-8, and cmd reads a batch file in the console's
+ * code page, so it switches to UTF-8 first — which is also what the terminal
+ * decodes the output as. And it gets CRLF line ends, without which cmd
+ * misreads labels and `goto`.
+ */
 const CMD: ShellStartup = {
   names: ["cmd"],
   method: "stdin",
   label: "typed into the shell",
   scriptFile: "startup.cmd",
   login: true,
+  scriptContent: (script) =>
+    ["@chcp 65001 >nul", ...withNewline(script).split(/\r?\n/)].join("\r\n"),
   build: (ctx) => ({
     files: [],
-    env: {},
+    env: { GIT_HISTORY_STARTUP: windowsPath(ctx.script) },
     args: [],
-    stdin: `call "${ctx.script}"\n`,
+    stdin: '"%GIT_HISTORY_STARTUP%"\n',
   }),
 };
 
@@ -359,7 +379,10 @@ export function injectionFor(opts: StartupOptions): StartupInjection {
     method: entry.method,
     label: entry.label,
     login: entry.login,
-    files: [{ name: entry.scriptFile, content: withNewline(opts.script) }, ...built.files],
+    files: [
+      { name: entry.scriptFile, content: (entry.scriptContent ?? withNewline)(opts.script) },
+      ...built.files,
+    ],
     env: built.env,
     args: built.args,
     stdin: built.stdin,
@@ -407,6 +430,11 @@ function header(): string {
 
 function withNewline(text: string): string {
   return text.endsWith("\n") ? text : `${text}\n`;
+}
+
+/** A path with the separators Windows writes, for the shells that care. */
+function windowsPath(path: string): string {
+  return path.split("/").join("\\");
 }
 
 /** POSIX single quoting, which has no escape inside the quotes — a quote ends

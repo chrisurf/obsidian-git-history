@@ -211,7 +211,31 @@ describe("a shell with no way in", () => {
 
   it("speaks PowerShell to PowerShell and cmd to cmd.exe", () => {
     expect(inject("C:\\pwsh.exe").stdin).toBe(`. '${DIR}/startup.ps1'\n`);
-    expect(inject("C:\\Windows\\system32\\cmd.exe").stdin).toBe(`call "${DIR}/startup.cmd"\n`);
+    expect(inject("C:\\Windows\\system32\\cmd.exe").stdin).toBe('"%GIT_HISTORY_STARTUP%"\n');
+  });
+});
+
+/**
+ * cmd expands `%` in anything typed at its prompt and has no escape for it
+ * there, so the path reaches it through a variable, whose value is expanded
+ * once and left alone. And it reads a batch file in the console code page, so
+ * the UTF-8 file switches to UTF-8 before anything else.
+ */
+describe("cmd.exe", () => {
+  const dir = "C:\\Users\\me\\AppData\\Local\\Temp/obsidian-git-history-100%x";
+  const cmd = injectionFor({ shell: "cmd.exe", script: "set A=ü\necho %A%", dir, env: {} });
+
+  it("hands the path over in a variable, with Windows separators", () => {
+    expect(cmd.env).toEqual({
+      GIT_HISTORY_STARTUP:
+        "C:\\Users\\me\\AppData\\Local\\Temp\\obsidian-git-history-100%x\\startup.cmd",
+    });
+    expect(cmd.stdin).not.toContain("100%x");
+    expect(cmd.stdin).not.toContain("call");
+  });
+
+  it("writes the script with a UTF-8 code page and CRLF line ends", () => {
+    expect(file(cmd, "startup.cmd")).toBe("@chcp 65001 >nul\r\nset A=ü\r\necho %A%\r\n");
   });
 });
 
