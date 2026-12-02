@@ -78,6 +78,11 @@ for (const id of ["python", "perl"] as const) {
       expect(out).toContain(`${hex(before)}${hex("b")} SIZE 31 101`);
     });
 
+    it("starts the shell at the size it was given", async () => {
+      const out = await through(id, "x", 1);
+      expect(out).toContain(`${hex("x")} SIZE 24 80`);
+    });
+
     it("passes a lone escape key straight through", async () => {
       const out = await through(id, "x\x1b", 2);
       expect(out).toContain(`${hex("x\x1b")} SIZE `);

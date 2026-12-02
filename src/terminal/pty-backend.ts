@@ -111,7 +111,9 @@ const PERL_BRIDGE = [
   "ioctl($m,$W,pack('S4',$R,$L,0,0));",
   'my $p=fork();die "fork: $!" unless defined $p;',
   "if($p==0){close $m;POSIX::setsid();",
-  " open(my $s,'+<',$n) or die;ioctl($s,$C,0);",
+  // The size set on the master above does not survive the slave being opened
+  // on Darwin, so it is set again from this side.
+  " open(my $s,'+<',$n) or die;ioctl($s,$C,0);ioctl($s,$W,pack('S4',$R,$L,0,0));",
   " POSIX::dup2(fileno($s),0);POSIX::dup2(fileno($s),1);POSIX::dup2(fileno($s),2);",
   " exec(@ARGV);exit 127;}",
   'syswrite(STDOUT,"\\e]7771;gh-ready\\a");',
