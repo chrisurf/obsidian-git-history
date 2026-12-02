@@ -358,7 +358,11 @@ export class GitService {
 
   /** Git answers an option it does not know with usage and exit code 129. */
   private static refusedPathspecFile(e: unknown): boolean {
-    return e instanceof GitError && e.exitCode === 129 && e.message.includes("pathspec-from-file");
+    return GitService.refusedOption(e, "pathspec-from-file");
+  }
+
+  private static refusedOption(e: unknown, option: string): boolean {
+    return e instanceof GitError && e.exitCode === 129 && e.message.includes(option);
   }
 
   async discardAll(): Promise<void> {
@@ -1083,9 +1087,13 @@ export class GitService {
         return parseIdentity(
           await this.execAllowing([1], ["config", "--show-scope", "--get-regexp", pattern]),
         );
-      } catch {
+      } catch (e: unknown) {
         // A git too old for --show-scope. The values are still readable, and
-        // everything but naming their origin still works.
+        // everything but naming their origin still works. Any other failure,
+        // such as a config file that does not parse, is passed on: it says
+        // nothing about the option, and taking it as an answer lost the
+        // scopes for the rest of the session.
+        if (!GitService.refusedOption(e, "show-scope")) throw e;
         this.supportsConfigScope = false;
       }
     }
