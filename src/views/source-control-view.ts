@@ -741,6 +741,7 @@ export class SourceControlView extends ItemView {
       ahead: this.store.ahead,
       behind: this.store.behind,
       hasUpstream: this.store.hasUpstream,
+      detached: this.store.detached,
       hasCommits: this.store.hasCommits,
       merging: this.store.merging,
     });
