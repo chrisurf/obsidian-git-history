@@ -250,6 +250,66 @@ describe("local and remote branches", () => {
   });
 });
 
+describe("push", () => {
+  /** What the callers in the plugin pass, every time. */
+  const asTheCallersDo = (branch: string) => ({
+    setUpstream: true,
+    remote: "origin",
+    branch,
+  });
+
+  it("pushes to the upstream the branch tracks, even under another name", async () => {
+    const { upstream, clone } = makeClone();
+    // The upstream's branch is master; the clone works on main tracking it.
+    git(upstream, "branch", "-m", "main", "master");
+    // A non-bare repository refuses pushes to the branch it has checked out.
+    git(upstream, "checkout", "-q", "--detach");
+    git(clone, "fetch", "-q", "--prune");
+    git(clone, "branch", "-q", "--set-upstream-to=origin/master", "main");
+    commitFile(clone, "mine.txt");
+
+    await new GitService(clone).push(asTheCallersDo("main"));
+
+    expect(
+      git(upstream, "for-each-ref", "--format=%(refname:short)", "refs/heads").trim().split("\n"),
+    ).toEqual(["master"]);
+    expect(git(upstream, "log", "-1", "--format=%s", "master").trim()).toBe("add mine.txt");
+  });
+
+  it("publishes a branch without upstream to the only remote, whatever its name", async () => {
+    const { upstream, clone } = makeClone();
+    git(clone, "remote", "rename", "origin", "backup");
+    git(clone, "checkout", "-qb", "notes");
+    commitFile(clone, "n.txt");
+
+    await new GitService(clone).push(asTheCallersDo("notes"));
+
+    expect(git(upstream, "branch", "--format=%(refname:short)")).toContain("notes");
+    expect(git(clone, "rev-parse", "--abbrev-ref", "notes@{upstream}").trim()).toBe("backup/notes");
+  });
+
+  it("refuses on a detached HEAD instead of pushing a made-up branch", async () => {
+    const { upstream, clone } = makeClone();
+    git(clone, "checkout", "-q", "--detach");
+    const service = new GitService(clone);
+    const branch = await service.currentBranch();
+
+    const error = await service.push(asTheCallersDo(branch)).then(
+      () => null,
+      (e: unknown) => e,
+    );
+
+    expect((error as Error).message).toMatch(/detached HEAD/);
+    expect(git(upstream, "branch", "--format=%(refname:short)").trim()).toBe("main");
+  });
+
+  it("reports a detached HEAD in the upstream state", async () => {
+    const { clone } = makeClone();
+    git(clone, "checkout", "-q", "--detach");
+    expect((await new GitService(clone).getAheadBehind()).detached).toBe(true);
+  });
+});
+
 describe("unstageAll", () => {
   it("unstages everything in a repository without commits", async () => {
     const repo = makeRepo();

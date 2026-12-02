@@ -70,6 +70,13 @@ describe("commitButtonState — with a clean tree", () => {
     expect(s.label).toBe("Publish branch");
   });
 
+  it("does not offer to publish a detached HEAD, which is no branch", () => {
+    const s = state({ hasUpstream: false, detached: true });
+    expect(s.action).toBe("none");
+    expect(s.enabled).toBe(false);
+    expect(s.tooltip).toMatch(/branch/i);
+  });
+
   it("offers nothing in a repository without a single commit", () => {
     const s = state({ hasUpstream: false, hasCommits: false });
     expect(s.action).toBe("none");

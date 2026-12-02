@@ -11,6 +11,7 @@ export class RepoStore extends Events {
   private _behind = 0;
   private _hasUpstream = false;
   private _hasCommits = false;
+  private _detached = false;
   private _loading = false;
   private _merging = false;
   private _refreshQueued = false;
@@ -139,6 +140,10 @@ export class RepoStore extends Events {
   get hasCommits(): boolean {
     return this._hasCommits;
   }
+  /** HEAD is not on a branch: there is nothing to push or publish. */
+  get detached(): boolean {
+    return this._detached;
+  }
   get loading(): boolean {
     return this._loading;
   }
@@ -175,7 +180,7 @@ export class RepoStore extends Events {
       ]);
 
       const newStatusFp = this.computeFingerprint(status);
-      const newBranchFp = `${branch}:${ab.ahead}:${ab.behind}:${ab.hasUpstream}:${ab.hasCommits}`;
+      const newBranchFp = `${branch}:${ab.ahead}:${ab.behind}:${ab.hasUpstream}:${ab.hasCommits}:${ab.detached ?? false}`;
       const isFirstLoad = this._statusFingerprint === null;
       const statusChanged = isFirstLoad || newStatusFp !== this._statusFingerprint;
       const branchChanged = isFirstLoad || newBranchFp !== this._branchFingerprint;
@@ -186,6 +191,7 @@ export class RepoStore extends Events {
       this._behind = ab.behind;
       this._hasUpstream = ab.hasUpstream;
       this._hasCommits = ab.hasCommits;
+      this._detached = ab.detached ?? false;
       this._merging = status.some((f) => f.indexStatus === "U" || f.workingStatus === "U");
       this._statusFingerprint = newStatusFp;
       this._branchFingerprint = newBranchFp;

@@ -76,6 +76,8 @@ export interface UpstreamState {
   behind: number;
   hasUpstream: boolean;
   hasCommits: boolean;
+  /** HEAD is not on a branch, so there is nothing to push or publish. */
+  detached?: boolean;
 }
 
 export interface StashEntry {

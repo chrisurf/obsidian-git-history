@@ -140,11 +140,13 @@ export class GitService {
    * before it gets to the reason it stopped, and the whole of it used to end
    * up in the notice — which then opened with the one line that explains
    * nothing. git marks the lines that matter, so those are kept; output with
-   * none of them, such as a hook's, is passed on whole.
+   * none of them, such as a hook's, is passed on whole. A push names each
+   * ref it could not update on a " ! [rejected]" line, which is the reason
+   * itself, so those count as marked too.
    */
   static failureMessage(stderr: string | undefined): string {
     const text = stderr?.trim() ?? "";
-    const marked = text.split("\n").filter((l) => /^(fatal|error|hint):/.test(l));
+    const marked = text.split("\n").filter((l) => /^(fatal|error|hint):|^ ! /.test(l));
     return marked.length > 0 ? marked.join("\n") : text;
   }
 
@@ -373,18 +375,92 @@ export class GitService {
     await this.enqueue(() => this.exec(args));
   }
 
+  /**
+   * Pushes the checked-out branch.
+   *
+   * With an upstream it goes to that upstream, whatever `remote` says; only a
+   * branch without one is published, to `remote` or a better guess, and
+   * tracked when `setUpstream` is set. `branch` is accepted for the callers'
+   * sake but the branch pushed is always the current one — the only one the
+   * panel ever names.
+   */
   async push(opts?: {
     remote?: string;
     branch?: string;
     force?: boolean;
     setUpstream?: boolean;
   }): Promise<void> {
-    const args = ["push"];
-    if (opts?.force) args.push("--force-with-lease");
-    if (opts?.setUpstream) args.push("-u");
-    if (opts?.remote) args.push(opts.remote);
-    if (opts?.branch) args.push(opts.branch);
-    await this.enqueue(() => this.exec(args, 60000));
+    await this.enqueue(async () => {
+      const branch = await this.symbolicBranch();
+      if (branch === null) {
+        throw new GitError(
+          "Cannot push from a detached HEAD: there is no branch to push. Check out a branch first.",
+          ["push"],
+        );
+      }
+      const args = ["push"];
+      if (opts?.force) args.push("--force-with-lease");
+
+      // A branch that already tracks one goes where it tracks. The callers ask
+      // for `-u origin <branch>` every time, and taken literally that pushed a
+      // `main` tracking `origin/master` to a new `origin/main` beside it.
+      const upstream = await this.upstreamOf(branch);
+      if (upstream) {
+        args.push(upstream.remote, `HEAD:${upstream.merge}`);
+        await this.exec(args, 60000);
+        return;
+      }
+
+      // Publishing: the branch has no upstream yet.
+      const remote = await this.publishRemote(branch, opts?.remote);
+      if (opts?.setUpstream) args.push("-u");
+      args.push(remote, branch);
+      await this.exec(args, 60000);
+    });
+  }
+
+  /** The checked-out branch, or null on a detached HEAD. */
+  private async symbolicBranch(): Promise<string | null> {
+    try {
+      return (await this.exec(["symbolic-ref", "--short", "-q", "HEAD"])).trim() || null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async configValue(key: string): Promise<string | null> {
+    const out = (await this.execAllowing([1], ["config", "--get", key])).trim();
+    return out === "" ? null : out;
+  }
+
+  /** Where `branch` pushes to when it has an upstream: its remote and merge ref. */
+  private async upstreamOf(branch: string): Promise<{ remote: string; merge: string } | null> {
+    const [remote, merge] = await Promise.all([
+      this.configValue(`branch.${branch}.remote`),
+      this.configValue(`branch.${branch}.merge`),
+    ]);
+    return remote && merge ? { remote, merge } : null;
+  }
+
+  /**
+   * The remote a new branch is published to: one the branch is already
+   * configured for, else the only remote there is, else the one asked for,
+   * else "origin". The callers' "origin" is a guess, and a vault whose single
+   * remote is called something else has no reason to fail on it.
+   */
+  private async publishRemote(branch: string, requested?: string): Promise<string> {
+    const configured = await this.configValue(`branch.${branch}.remote`);
+    if (configured) return configured;
+    const names = (await this.exec(["remote"])).split("\n").filter(Boolean);
+    if (names.length === 0) {
+      throw new GitError(
+        "This repository has no remote to push to. Add one in the plugin settings.",
+        ["push"],
+      );
+    }
+    if (names.length === 1) return names[0];
+    if (requested && names.includes(requested)) return requested;
+    return "origin";
   }
 
   async pull(opts?: {
@@ -883,7 +959,9 @@ export class GitService {
     } catch {
       // No upstream. Whether there is anything to publish then depends on the
       // branch having commits at all — a fresh repository has none.
-      return { ahead: 0, behind: 0, hasUpstream: false, hasCommits: await this.hasCommits() };
+      const [hasCommits, branch] = await Promise.all([this.hasCommits(), this.symbolicBranch()]);
+      // A detached HEAD has no upstream either, and nothing to publish.
+      return { ahead: 0, behind: 0, hasUpstream: false, hasCommits, detached: branch === null };
     }
   }
 
