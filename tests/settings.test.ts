@@ -249,6 +249,14 @@ describe("rendering for older Obsidian versions", () => {
     expect(control?.inputEl.classList.contains("gs-path-input")).toBe(true);
   });
 
+  it("widens the control of a path row by class, not by :has()", () => {
+    render();
+    const row = settings.find((s) => s.name === "Git binary");
+    expect(row?.controlEl.classList.contains("gs-wide-control")).toBe(true);
+    const plain = settings.find((s) => s.name === "Auto-fetch every");
+    expect(plain?.controlEl.classList.contains("gs-wide-control")).toBe(false);
+  });
+
   it("puts the rows under the heading they belong to", () => {
     render();
     const order = settings.map((s) => s.name);

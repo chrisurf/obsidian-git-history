@@ -75,9 +75,9 @@ unpushed — anything that would need a merge is left to the Sync button.
 
 ## 💻 The terminal, grown up
 
-The shell panel is no longer an experiment. Open it with \`Cmd/Ctrl+J\`, the
-terminal ribbon icon, or the **Open terminal** command — it starts in your
-vault's folder with your own login shell, prompt and aliases.
+The shell panel is no longer an experiment. Open it from the terminal ribbon
+icon or the **Open terminal** command — it starts in your vault's folder with
+your own login shell, prompt and aliases.
 
 - **Several sessions**, side by side. Closing the panel no longer ends them: a
   build keeps running, and its scrollback is there when you come back.
@@ -93,8 +93,8 @@ vault's folder with your own login shell, prompt and aliases.
   pyenv Python is the one it uses. If a shell still does not start, the panel
   says why, and **Check terminal setup** reports what was found.
 
-Both shortcuts are ordinary Obsidian hotkeys, so **Settings → Hotkeys** can
-change or clear them.
+**Settings → Hotkeys** puts a key on **Open terminal**, and can change or clear
+the find shortcut.
 
 ## 🔍 Diffs that show what changed
 

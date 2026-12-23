@@ -157,8 +157,8 @@ vault's folder — for the occasional command that has no button.
   <img src="docs/screenshots/terminal.png" alt="Terminal panel inside Obsidian" width="100%" />
 </p>
 
-- Opens with `Cmd/Ctrl+J`, from the terminal ribbon icon, the commit graph
-  toolbar, or the **Open terminal** command
+- Opens from the terminal ribbon icon, the commit graph toolbar, or the
+  **Open terminal** command. Put a key on it under **Settings → Hotkeys**
 - Starts in your vault's folder, so `git` and everything else act on your notes
 - Uses your own login shell, with your prompt, colours, and aliases
 - Several sessions side by side, listed as icons along the edge of the panel.
@@ -221,14 +221,15 @@ Available from Obsidian's command palette (`Ctrl/Cmd + P`).
 | Show file history | Shows the history of the note you have open |
 | Initialize Git repository | Sets up version control for a vault that has none |
 | Set Git identity | Sets the name and email address Git puts on your commits |
-| Open terminal | Opens the shell panel in your vault's folder. `Cmd/Ctrl+J` |
+| Open terminal | Opens the shell panel in your vault's folder |
 | Find in terminal | Opens the find bar in the terminal you are in. `Cmd/Ctrl+F` while the terminal has focus |
 | New terminal session | Starts another shell alongside the ones already running |
 | Check terminal setup | Reports which programs the terminal found and what it can do with them |
 
-Both shortcuts can be changed or cleared under **Settings → Hotkeys**. `Cmd/Ctrl+F`
-is not a global binding: it belongs to the terminal while the terminal has the
-focus, so the editor's own search is untouched everywhere else.
+No command comes with a global hotkey; give any of them one under
+**Settings → Hotkeys**. `Cmd/Ctrl+F` is not a global binding: it belongs to the
+terminal while the terminal has the focus, so the editor's own search is
+untouched everywhere else.
 
 ## ⚙️ Settings
 
@@ -319,7 +320,12 @@ are used for:
 
 - **Runs the `git` command.** That is how every action works — it is the same
   program you would use in a terminal, run inside your vault's folder only.
-- **Writes to the clipboard.** Only when you use "Copy SHA" or "Copy path".
+- **Writes to the clipboard.** Only when you use "Copy SHA" or "Copy path",
+  copy a selection in the terminal, or a program running in the terminal
+  copies its own selection (OSC 52; the terminal settings can turn that off).
+  Pasting into the terminal inserts what is on the clipboard, as in any
+  terminal. Nothing else reads it: a program in the terminal that asks for the
+  clipboard's contents gets no answer.
 - **Starts a shell, if you open the terminal.** Only then, and only the
   shell you already use, started in your vault's folder. Whatever you type into
   that panel runs with your own user account, exactly as it would in Terminal
