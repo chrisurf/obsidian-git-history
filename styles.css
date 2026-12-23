@@ -3859,9 +3859,10 @@
 /* A field holding a path, a URL or an address: one long string that is read
    from the start, so a row holding one gets half the width for its field
    instead of truncating after twenty characters. Half rather than "as much as
-   it needs", so that every such row lines up with the next. */
-.setting-item-control:has(> .gs-path-input),
-.setting-item-control:has(> .gs-identity-input) {
+   it needs", so that every such row lines up with the next. The class is set
+   on the control by the code that adds the field: :has() would find it
+   without help, at the cost of the review's performance warning. */
+.setting-item-control.gs-wide-control {
   flex: 0 0 min(26em, 50%);
   min-width: 0;
 }

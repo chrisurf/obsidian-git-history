@@ -384,9 +384,13 @@ export class Setting {
   components: (ValueComponent<unknown> | ButtonComponent)[] = [];
   extraButtons: ExtraButtonComponent[] = [];
 
+  /** Where Obsidian puts the row's components. */
+  controlEl: HTMLElement;
+
   constructor(containerEl: HTMLElement) {
     this.el = containerEl.createDiv("setting-item");
     this.settingEl = this.el;
+    this.controlEl = this.el.createDiv("setting-item-control");
     settings.push(this);
   }
   setName(name: string): this {

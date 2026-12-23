@@ -96,6 +96,7 @@ export class GitIdentitySection {
     setting.addText((text) => {
       text.setPlaceholder(name === "name" ? "Your name" : "you@example.com");
       text.inputEl.addClass("gs-identity-input");
+      setting.controlEl.addClass("gs-wide-control");
       text.inputEl.addEventListener(
         "blur",
         asVoid(() => this.save(name)),

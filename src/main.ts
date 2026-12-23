@@ -354,11 +354,9 @@ export default class GitHistoryPlugin extends Plugin {
     this.addCommand({
       id: "open-terminal",
       name: "Open terminal",
-      // The one command in the plugin that ships with a key on it. Mod+J is
-      // free in Obsidian — Mod+T is "New tab", Mod+S saves, Mod+F searches the
-      // file — and it is where VS Code keeps the panel the terminal lives in.
-      // eslint.config.mjs carries the reasoning and the exception.
-      hotkeys: [{ modifiers: ["Mod"], key: "j" }],
+      // No default hotkey: the community review rejects one, since the plugin
+      // cannot know what the user already has on a key. Settings -> Hotkeys
+      // is where a key is put on it.
       callback: () => this.openTerminalView(),
     });
 

@@ -119,6 +119,7 @@ export class RemotesSection {
       text.setPlaceholder("https://github.com/you/vault.git");
       text.setValue(url);
       text.inputEl.addClass("gs-path-input");
+      setting.controlEl.addClass("gs-wide-control");
       text.inputEl.addEventListener(
         "blur",
         asVoid(async () => {

@@ -603,7 +603,10 @@ function renderRow(
       setting.addText((t) => {
         t.setValue(readString(read, row.key));
         if (row.placeholder) t.setPlaceholder(row.placeholder);
-        if (row.mono) t.inputEl.addClass("gs-path-input");
+        if (row.mono) {
+          t.inputEl.addClass("gs-path-input");
+          setting.controlEl.addClass("gs-wide-control");
+        }
         t.onChange(save);
       });
       break;

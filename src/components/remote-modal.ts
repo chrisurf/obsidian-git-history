@@ -46,7 +46,7 @@ export class RemoteModal extends Modal {
         "Paste the address its clone button gives you.",
     });
 
-    new Setting(contentEl)
+    const address = new Setting(contentEl)
       .setName("Address")
       .setDesc("The URL you would clone from.")
       .addText((text) => {
@@ -57,6 +57,7 @@ export class RemoteModal extends Modal {
           if (event.key === "Enter") asVoid(() => this.submit())();
         });
       });
+    address.controlEl.addClass("gs-wide-control");
 
     new Setting(contentEl)
       .setName("Name")
