@@ -1,3 +1,10 @@
+## [1.15.1](https://github.com/chrisurf/obsidian-git-history/compare/1.15.0...1.15.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* let the community review install the dependencies ([#31](https://github.com/chrisurf/obsidian-git-history/issues/31)) ([d462189](https://github.com/chrisurf/obsidian-git-history/commit/d462189ee1bfe62ce8965450b1ffe1dc2e1a4556))
+
 # [1.15.0](https://github.com/chrisurf/obsidian-git-history/compare/1.14.0...1.15.0) (2026-12-23)
 
 
