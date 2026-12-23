@@ -13,6 +13,7 @@ import { renderStartupError } from "../components/terminal-startup-error";
 import type { BackendAttempt } from "./pty-selector";
 import { TERMINAL_SCROLLBACK, TerminalFind } from "./terminal-find";
 import type { SearchOptions, SearchResults } from "./terminal-search";
+import { handleClipboardWrites } from "./clipboard-osc";
 
 /**
  * How long a bridge gets to open its terminal before the session gives up on
@@ -50,6 +51,8 @@ export interface SessionOptions {
   launch: () => Promise<SessionLaunch>;
   onOpenSettings: () => void;
   onCheckSetup: () => void;
+  /** Asked on every OSC 52 write: whether programs may copy (a setting). */
+  clipboardWriteAllowed?: () => boolean;
 }
 
 /**
@@ -100,6 +103,10 @@ export class TerminalSession {
       theme: opts.theme,
       scrollback: TERMINAL_SCROLLBACK,
       allowProposedApi: true,
+      // A program that takes the mouse (Claude Code's fullscreen mode, vim,
+      // tmux) leaves xterm nothing to select, so Cmd+C copies nothing.
+      // Option-drag then still selects in the terminal itself, as in iTerm.
+      macOptionClickForcesSelection: true,
     });
 
     this.fitAddon = new FitAddon();
@@ -108,6 +115,12 @@ export class TerminalSession {
     this.terminal.loadAddon(this.searchAddon);
     this.search = new TerminalFind(this.searchAddon, () => this.opts.theme.background ?? "");
     this.terminal.loadAddon(new Unicode11Addon());
+    // Such a program copies its own selection with OSC 52 instead.
+    handleClipboardWrites(
+      this.terminal.parser,
+      () => opts.clipboardWriteAllowed?.() ?? true,
+      (text) => navigator.clipboard.writeText(text),
+    );
     // The shell gets every key except the ones the plugin's own commands are
     // on. Without this, xterm swallows the find shortcut and sends it to the
     // shell, where it moves the cursor one character forward.

@@ -22,6 +22,7 @@ interface FakeTerminalShape {
   callbacks: (() => void)[];
   disposed: boolean;
   options: Record<string, unknown>;
+  osc: Map<number, (data: string) => boolean>;
 }
 
 vi.mock("@xterm/xterm", () => ({
@@ -33,6 +34,13 @@ vi.mock("@xterm/xterm", () => ({
     disposed = false;
     options: Record<string, unknown>;
     unicode = { activeVersion: "" };
+    osc = new Map<number, (data: string) => boolean>();
+    parser = {
+      registerOscHandler: (ident: number, callback: (data: string) => boolean) => {
+        this.osc.set(ident, callback);
+        return { dispose: () => this.osc.delete(ident) };
+      },
+    };
     constructor(options: Record<string, unknown>) {
       this.options = { ...options };
       terminals.push(this);
@@ -335,5 +343,49 @@ describe("ending the shell", () => {
     session.dispose();
     expect(spawned[0].stdin.ended).toBe(true);
     expect(spawned[0].signals).toEqual([undefined]);
+  });
+});
+
+/**
+ * Claude Code in fullscreen, vim and tmux take the mouse, so xterm has no
+ * selection for Cmd+C; they copy with OSC 52, which the session writes to the
+ * clipboard, and Option-drag still selects in the terminal itself.
+ */
+describe("copying from a program that takes the mouse", () => {
+  const copy = (text: string): string => `c;${btoa(text)}`;
+
+  it("lets Option-drag select in the terminal itself", () => {
+    makeSession(() => Promise.resolve(launchWith("pipe")));
+    expect(terminals[0].options.macOptionClickForcesSelection).toBe(true);
+  });
+
+  it("puts what the program copies on the clipboard", async () => {
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    makeSession(() => Promise.resolve(launchWith("pipe")));
+    expect(terminals[0].osc.get(52)?.(copy("git status"))).toBe(true);
+    await flush();
+    expect(writeText).toHaveBeenCalledWith("git status");
+    writeText.mockRestore();
+  });
+
+  it("copies nothing while the setting is off, and asks again on every copy", async () => {
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    let allowed = false;
+    new TerminalSession("s1", document.body, {
+      cwd: "/tmp",
+      theme: { background: "#000000" },
+      env: {},
+      launch: () => Promise.resolve(launchWith("pipe")),
+      onOpenSettings: () => {},
+      onCheckSetup: () => {},
+      clipboardWriteAllowed: () => allowed,
+    });
+    const osc = terminals[0].osc.get(52);
+    expect(osc?.(copy("first"))).toBe(true);
+    allowed = true;
+    osc?.(copy("second"));
+    await flush();
+    expect(writeText.mock.calls).toEqual([["second"]]);
+    writeText.mockRestore();
   });
 });

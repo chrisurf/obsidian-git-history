@@ -46,6 +46,7 @@ describe("the settings list", () => {
       "terminalPtyBackend",
       "terminalStartupScript",
       "terminalAutoColor",
+      "terminalClipboardWrite",
     ]);
     for (const group of SETTING_GROUPS) {
       if (group.heading === "Terminal") continue;

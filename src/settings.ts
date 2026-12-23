@@ -238,6 +238,17 @@ export const SETTING_GROUPS: SettingGroup[] = [
         key: "terminalAutoColor",
         type: "toggle",
       },
+      {
+        name: "Let programs copy",
+        desc: "Programs in the terminal may put text on the clipboard.",
+        hint:
+          "How Claude Code in fullscreen, vim and tmux copy a mouse selection (OSC 52). They " +
+          "can only write to the clipboard, never read it. Option-drag always selects in the " +
+          "terminal itself, for Cmd+C.",
+        aliases: ["clipboard", "copy", "osc 52", "osc52", "copy on select"],
+        key: "terminalClipboardWrite",
+        type: "toggle",
+      },
     ],
   },
 ];

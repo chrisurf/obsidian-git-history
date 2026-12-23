@@ -95,6 +95,7 @@ export class TerminalSessionManager extends Events {
       launch: () => this.launchFor(entry.id, shell),
       onOpenSettings: () => this.plugin.openPluginSettings(),
       onCheckSetup: () => void this.plugin.showTerminalSetup(),
+      clipboardWriteAllowed: () => this.plugin.settings.terminalClipboardWrite,
     });
     session.onStateChange(() => this.changed());
     this.sessions.set(entry.id, session);
