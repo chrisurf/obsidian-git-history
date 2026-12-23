@@ -1,3 +1,10 @@
+# [1.15.0](https://github.com/chrisurf/obsidian-git-history/compare/1.14.0...1.15.0) (2026-12-23)
+
+
+### Features
+
+* **terminal:** copy from programs that take the mouse (OSC 52) ([#30](https://github.com/chrisurf/obsidian-git-history/issues/30)) ([661e7f9](https://github.com/chrisurf/obsidian-git-history/commit/661e7f9a7000c1f12b4592f03328fc289266041f))
+
 # [1.14.0](https://github.com/chrisurf/obsidian-git-history/compare/1.13.0...1.14.0) (2026-12-02)
 
 
