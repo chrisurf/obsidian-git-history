@@ -218,6 +218,13 @@ export interface GitHistorySettings {
    * colour one yourself.
    */
   terminalAutoColor: boolean;
+  /**
+   * Let programs in the terminal put text on the clipboard (OSC 52), the way
+   * iTerm and Terminal.app do. This is how Claude Code's fullscreen mode, vim
+   * and tmux copy what was selected with the mouse; reading the clipboard is
+   * never allowed.
+   */
+  terminalClipboardWrite: boolean;
 }
 
 export const DEFAULT_SETTINGS: GitHistorySettings = {
@@ -242,4 +249,5 @@ export const DEFAULT_SETTINGS: GitHistorySettings = {
   terminalPtyBackend: "auto",
   terminalStartupScript: "",
   terminalAutoColor: false,
+  terminalClipboardWrite: true,
 };
